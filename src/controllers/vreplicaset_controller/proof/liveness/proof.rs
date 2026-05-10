@@ -31,6 +31,10 @@ pub proof fn eventually_stable_reconciliation_holds(spec: TempPred<ClusterState>
     ensures
         spec.entails(vrs_eventually_stable_reconciliation()),
 {
+    assert forall |vrs: VReplicaSetView| #[trigger] spec.entails(vrs_eventually_stable_reconciliation_per_cr(vrs)) by {
+        eventually_stable_reconciliation_holds_per_cr(spec, vrs, cluster, controller_id);
+    }
+    spec_entails_tla_forall(spec, |vrs: VReplicaSetView| vrs_eventually_stable_reconciliation_per_cr(vrs));
 }
 
 pub proof fn eventually_stable_reconciliation_holds_per_cr(spec: TempPred<ClusterState>, vrs: VReplicaSetView, cluster: Cluster, controller_id: int)
