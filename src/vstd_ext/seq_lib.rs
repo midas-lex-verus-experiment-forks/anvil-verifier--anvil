@@ -24,6 +24,13 @@ pub proof fn seq_unequal_preserved_by_add<A>(s1: Seq<A>, s2: Seq<A>, suffix: Seq
     requires s1 != s2
     ensures s1 + suffix != s2 + suffix
 {
+    assert(!(s1 =~= s2));
+    if s1.len() == s2.len() {
+        let witness_idx = choose |i: int| 0 <= i < s1.len() && s1[i] != s2[i];
+        assert((s1 + suffix)[witness_idx] != (s2 + suffix)[witness_idx]);
+    } else {
+        assert((s1 + suffix).len() != (s2 + suffix).len());
+    }
 }
 
 pub proof fn seq_unequal_preserved_by_add_prefix<A>(prefix: Seq<A>, s1: Seq<A>, s2: Seq<A>)
@@ -43,21 +50,36 @@ pub proof fn seq_unequal_preserved_by_add_prefix<A>(prefix: Seq<A>, s1: Seq<A>, 
 pub proof fn seq_equal_preserved_by_add<A>(s1: Seq<A>, s2: Seq<A>, suffix: Seq<A>)
     ensures s1 == s2 <==> s1 + suffix == s2 + suffix
 {
+    if s1 != s2 {
+        seq_unequal_preserved_by_add(s1, s2, suffix);
+    }
 }
 
 pub proof fn seq_equal_preserved_by_add_prefix<A>(prefix: Seq<A>, s1: Seq<A>, s2: Seq<A>)
     ensures s1 == s2 <==> prefix + s1 == prefix + s2
 {
+    if s1 != s2 {
+        seq_unequal_preserved_by_add_prefix(prefix, s1, s2);
+    }
 }
 
 pub proof fn seq_unequal_preserved_by_add_auto<A>(suffix: Seq<A>)
     ensures forall |s1: Seq<A>, s2: Seq<A>| s1 != s2 ==> s1 + suffix != s2 + suffix
 {
+    assert forall |s1: Seq<A>, s2: Seq<A>| s1 != s2 implies s1 + suffix != s2 + suffix by {
+        seq_unequal_preserved_by_add(s1, s2, suffix);
+    };
 }
 
 pub proof fn seq_pred_false_on_all_elements_is_equivalent_to_empty_filter<A>(s: Seq<A>, pred: spec_fn(A) -> bool)
     ensures (forall |e: A| #[trigger] s.contains(e) ==> !pred(e)) <==> s.filter(pred).len() == 0,
 {
+    if forall |e: A| #[trigger] s.contains(e) ==> !pred(e) {
+        seq_pred_false_on_all_elements_implies_empty_filter(s, pred);
+    }
+    if s.filter(pred).len() == 0 {
+        empty_filter_implies_seq_pred_false_on_all_elements(s, pred);
+    }
 }
 
 proof fn seq_pred_false_on_all_elements_implies_empty_filter<A>(s: Seq<A>, pred: spec_fn(A) -> bool)
@@ -67,6 +89,19 @@ proof fn seq_pred_false_on_all_elements_implies_empty_filter<A>(s: Seq<A>, pred:
     // If `pred` is false on every element, filter will return an empty sequence.
 {
     reveal(Seq::filter);
+    broadcast use vstd::seq_lib::group_seq_properties;
+    if s.len() > 0 {
+        let subseq = s.drop_last();
+        assert forall |e: A| subseq.contains(e) implies !pred(e) by {
+            assert(s.contains(e));
+        };
+        seq_pred_false_on_all_elements_implies_empty_filter(subseq, pred);
+        assert(s.contains(s.last())) by {
+            assert(s[s.len() - 1] == s.last());
+            assert(exists |i: int| 0 <= i < s.len() && s[i] == s.last());
+        };
+        assert(!pred(s.last()));
+    }
 }
 
 proof fn empty_filter_implies_seq_pred_false_on_all_elements<A>(s: Seq<A>, pred: spec_fn(A) -> bool)
@@ -75,6 +110,24 @@ proof fn empty_filter_implies_seq_pred_false_on_all_elements<A>(s: Seq<A>, pred:
     decreases s.len()
     // If `pred` is false on every element, filter will return an empty sequence.
 {
+    reveal(Seq::filter);
+    broadcast use vstd::seq_lib::group_seq_properties;
+    if s.len() > 0 {
+        let subseq = s.drop_last();
+        if pred(s.last()) {
+            // Then s.filter(pred) would have s.last() in it, contradicting len == 0
+            assert(s.filter(pred).len() > 0);
+            assert(false);
+        }
+        empty_filter_implies_seq_pred_false_on_all_elements(subseq, pred);
+        assert forall |e: A| s.contains(e) implies !pred(e) by {
+            if e == s.last() {
+                assert(!pred(s.last()));
+            } else {
+                assert(subseq.contains(e));
+            }
+        };
+    }
 }
 
 pub proof fn seq_filter_preserves_no_duplicates<A>(s: Seq<A>, pred: spec_fn(A) -> bool)
@@ -83,6 +136,22 @@ pub proof fn seq_filter_preserves_no_duplicates<A>(s: Seq<A>, pred: spec_fn(A) -
     decreases s.len()
 {
     reveal(Seq::filter);
+    broadcast use vstd::seq_lib::group_seq_properties;
+    if s.len() > 0 {
+        let subseq = s.drop_last();
+        assert(subseq.no_duplicates());
+        seq_filter_preserves_no_duplicates(subseq, pred);
+        if pred(s.last()) {
+            // s.filter(pred) == subseq.filter(pred).push(s.last())
+            // need to show s.last() not in subseq.filter(pred)
+            seq_filter_is_a_subset_of_original_seq(subseq, pred);
+            assert forall |i: int| 0 <= i < subseq.filter(pred).len() implies subseq.filter(pred)[i] != s.last() by {
+                let elem = subseq.filter(pred)[i];
+                assert(subseq.contains(elem));
+                assert(!subseq.contains(s.last()));
+            };
+        }
+    }
 }
 
 pub proof fn map_values_weakens_no_duplicates<A, B>(s: Seq<A>, map: spec_fn(A) -> B)
@@ -101,6 +170,7 @@ pub proof fn seq_filter_contains_implies_seq_contains<A>(s: Seq<A>, pred: spec_f
     requires s.filter(pred).contains(elt),
     ensures s.contains(elt)
 {
+    seq_filter_is_a_subset_of_original_seq(s, pred);
 }
 
 // useful theorem to prove the 2 above
@@ -111,18 +181,52 @@ pub proof fn seq_filter_is_a_subset_of_original_seq<A>(s: Seq<A>, pred: spec_fn(
     decreases s.len()
 {
     reveal(Seq::filter);
+    broadcast use vstd::seq_lib::group_seq_properties;
+    if s.len() > 0 {
+        let subseq = s.drop_last();
+        seq_filter_is_a_subset_of_original_seq(subseq, pred);
+        assert forall |e: A| s.filter(pred).contains(e) implies #[trigger] s.contains(e) by {
+            if pred(s.last()) {
+                // s.filter(pred) == subseq.filter(pred).push(s.last())
+                if e == s.last() {
+                    assert(s.contains(s.last()));
+                } else {
+                    assert(subseq.filter(pred).contains(e));
+                    assert(subseq.contains(e));
+                    // subseq is s.drop_last(), so s contains all of subseq's elements
+                }
+            } else {
+                // s.filter(pred) == subseq.filter(pred)
+                assert(subseq.filter(pred).contains(e));
+                assert(subseq.contains(e));
+            }
+        };
+    }
 }
 
 pub proof fn true_pred_on_seq_implies_true_pred_on_filtered_seq<A>(s: Seq<A>, pred: spec_fn(A) -> bool, filter_pred: spec_fn(A) -> bool)
     requires forall |e: A| s.contains(e) ==> pred(e),
     ensures forall |e: A| s.filter(filter_pred).contains(e) ==> pred(e)
 {
+    seq_filter_is_a_subset_of_original_seq(s, filter_pred);
 }
 
 pub proof fn true_pred_on_all_element_equal_to_pred_on_all_index<A>(s: Seq<A>, pred: spec_fn(A) -> bool)
     ensures
         (forall |obj: A| #[trigger] s.contains(obj) ==> pred(obj)) <==> (forall |i: int| 0 <= i < s.len() ==> pred(s[i]))
 {
+    broadcast use vstd::seq_lib::group_seq_properties;
+    if forall |obj: A| #[trigger] s.contains(obj) ==> pred(obj) {
+        assert forall |i: int| 0 <= i < s.len() implies pred(s[i]) by {
+            assert(s.contains(s[i]));
+        };
+    }
+    if forall |i: int| 0 <= i < s.len() ==> pred(s[i]) {
+        assert forall |obj: A| #[trigger] s.contains(obj) implies pred(obj) by {
+            let i = choose |i: int| 0 <= i < s.len() && s[i] == obj;
+            assert(pred(s[i]));
+        };
+    }
 }
 
 pub proof fn push_to_set_eq_to_set_insert<A>(s: Seq<A>, e: A)
@@ -184,6 +288,50 @@ pub proof fn commutativity_of_seq_map_and_filter<A, B>(s: Seq<A>, pred: spec_fn(
     decreases s.len()
 {
     reveal(Seq::filter);
+    broadcast use vstd::seq_lib::group_seq_properties;
+    if s.len() > 0 {
+        let subseq = s.drop_last();
+        let last = s.last();
+        assert forall |i: int| 0 <= i < subseq.len() implies #[trigger] pred(subseq[i]) == #[trigger] pred_on_mapped(map(subseq[i])) by {
+            assert(0 <= i < s.len() - 1);
+            assert(subseq[i] == s[i]);
+            assert(pred(s[i]) == pred_on_mapped(map(s[i])));
+        };
+        commutativity_of_seq_map_and_filter(subseq, pred, pred_on_mapped, map);
+        // IH: subseq.map_values(map).filter(pred_on_mapped) == subseq.filter(pred).map_values(map)
+        // s.map_values(map) = subseq.map_values(map).push(map(last))
+        // s.filter(pred) = if pred(last) then subseq.filter(pred).push(last) else subseq.filter(pred)
+        assert(s.len() - 1 < s.len());
+        assert(pred(last) == pred_on_mapped(map(last))) by {
+            assert(last == s[s.len() as int - 1]);
+        };
+        // s.map_values(map) == subseq.map_values(map).push(map(last))
+        assert(s.map_values(map) == subseq.map_values(map).push(map(last))) by {
+            assert_seqs_equal!(s.map_values(map), subseq.map_values(map).push(map(last)));
+        };
+        if pred(last) {
+            // s.filter(pred) == subseq.filter(pred).push(last)
+            // s.map_values(map).filter(pred_on_mapped)
+            //   == subseq.map_values(map).push(map(last)).filter(pred_on_mapped)
+            //   == subseq.map_values(map).filter(pred_on_mapped).push(map(last))  [since pred_on_mapped(map(last))]
+            //   == subseq.filter(pred).map_values(map).push(map(last))            [IH]
+            //   == subseq.filter(pred).push(last).map_values(map)                 [map_values distributes]
+            //   == s.filter(pred).map_values(map)
+            lemma_filter_push::<B>(subseq.map_values(map), pred_on_mapped, map(last));
+            // Now show subseq.filter(pred).push(last).map_values(map) == subseq.filter(pred).map_values(map).push(map(last))
+            assert(subseq.filter(pred).push(last).map_values(map) == subseq.filter(pred).map_values(map).push(map(last))) by {
+                assert_seqs_equal!(subseq.filter(pred).push(last).map_values(map), subseq.filter(pred).map_values(map).push(map(last)));
+            };
+        } else {
+            // s.filter(pred) == subseq.filter(pred)
+            // s.map_values(map).filter(pred_on_mapped)
+            //   == subseq.map_values(map).push(map(last)).filter(pred_on_mapped)
+            //   == subseq.map_values(map).filter(pred_on_mapped)   [since !pred_on_mapped(map(last))]
+            //   == subseq.filter(pred).map_values(map)              [IH]
+            //   == s.filter(pred).map_values(map)
+            lemma_filter_push::<B>(subseq.map_values(map), pred_on_mapped, map(last));
+        }
+    }
 }
 
 pub proof fn commutativity_of_seq_drop_last_and_map<A, B>(s: Seq<A>, pred: spec_fn(A) -> B)

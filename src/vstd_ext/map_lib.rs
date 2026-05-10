@@ -12,6 +12,8 @@ pub proof fn a_submap_of_a_finite_map_is_finite<K, V>(m1: Map<K, V>, m2: Map<K, 
     ensures
         m1.dom().finite(),
 {
+    assert(m1.dom().subset_of(m2.dom()));
+    vstd::set_lib::lemma_set_subset_finite(m2.dom(), m1.dom());
 }
 
 pub proof fn injective_finite_map_implies_dom_len_is_equal_to_values_len<K, V>(m: Map<K, V>)
@@ -24,6 +26,7 @@ pub proof fn injective_finite_map_implies_dom_len_is_equal_to_values_len<K, V>(m
     decreases
         m.dom().len(),
 {
+    m.lemma_injective_values_len();
 }
 
 pub proof fn lemma_equiv_filters_on_keys_and_values_implies_equiv_results<K, V>(m: Map<K, V>, f: spec_fn(K) -> bool, g: spec_fn(V) -> bool, v_k_map: spec_fn(V) -> K)

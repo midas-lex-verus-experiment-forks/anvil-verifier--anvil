@@ -31,6 +31,12 @@ pub proof fn finite_set_to_seq_contains_all_set_elements<A>(s: Set<A>)
     requires s.finite(),
     ensures forall |e: A| #[trigger] s.contains(e) <==> #[trigger] s.to_seq().contains(e)
 {
+    assert forall |e: A| #[trigger] s.contains(e) implies #[trigger] s.to_seq().contains(e) by {
+        element_in_finite_set_exists_in_set_to_seq(s, e);
+    };
+    assert forall |e: A| #[trigger] s.to_seq().contains(e) implies #[trigger] s.contains(e) by {
+        element_in_seq_exists_in_original_finite_set(s, e);
+    };
 }
 
 pub proof fn finite_set_to_seq_has_no_duplicates<A>(s: Set<A>)
@@ -52,6 +58,24 @@ pub proof fn element_in_finite_set_exists_in_set_to_seq<A>(s: Set<A>, e: A)
     ensures s.to_seq().contains(e),
     decreases s.len()
 {
+    reveal(Set::to_seq);
+    broadcast use vstd::seq_lib::group_seq_properties;
+    if s.len() != 0 {
+        let x = s.choose();
+        if x == e {
+            // x == e, so e is the first element of s.to_seq() = [x] + s.remove(x).to_seq()
+            assert(Seq::<A>::empty().push(x).contains(x));
+            assert(s.to_seq()[0] == x);
+        } else {
+            // e != x, so e is in s.remove(x)
+            assert(s.remove(x).contains(e));
+            element_in_finite_set_exists_in_set_to_seq(s.remove(x), e);
+            // s.to_seq() = Seq::empty().push(x) + s.remove(x).to_seq() contains e
+            // because s.remove(x).to_seq().contains(e)
+            assert(s.remove(x).to_seq().contains(e));
+            // seq concatenation: if sub.contains(e) then (prefix + sub).contains(e)
+        }
+    }
 }
 
 pub proof fn element_in_seq_exists_in_original_finite_set<A>(s: Set<A>, e: A)
@@ -59,6 +83,26 @@ pub proof fn element_in_seq_exists_in_original_finite_set<A>(s: Set<A>, e: A)
     ensures s.contains(e),
     decreases s.len()
 {
+    reveal(Set::to_seq);
+    broadcast use vstd::seq_lib::group_seq_properties;
+    if s.len() == 0 {
+        // s.to_seq() is empty (len == 0), but e is in it, contradiction
+        assert(s.to_seq().len() == 0);
+        assert(false);
+    } else {
+        let x = s.choose();
+        // s.to_seq() = Seq::empty().push(x) + s.remove(x).to_seq()
+        if x == e {
+            assert(s.contains(e));
+        } else {
+            // e is in s.to_seq() = [x] + s.remove(x).to_seq()
+            // Either e == x (ruled out) or e is in s.remove(x).to_seq()
+            // s.to_seq()[0] = x != e, so e must be in s.remove(x).to_seq()
+            assert(s.to_seq()[0] == x);
+            assert(s.remove(x).to_seq().contains(e));
+            element_in_seq_exists_in_original_finite_set(s.remove(x), e);
+        }
+    }
 }
 
 pub proof fn lemma_mk_map_insert_k<A, B>(m: Set<A>, k: A, map: spec_fn(A) -> B)

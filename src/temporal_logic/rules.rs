@@ -50,12 +50,14 @@ proof fn always_lift_state_unfold<T>(ex: Execution<T>, p: StatePred<T>)
     requires always(lift_state(p)).satisfied_by(ex),
     ensures forall |i| p(#[trigger] ex.suffix(i).head()),
 {
+    always_unfold::<T>(ex, lift_state(p));
 }
 
 proof fn always_lift_action_unfold<T>(ex: Execution<T>, p: ActionPred<T>)
     requires always(lift_action(p)).satisfied_by(ex),
     ensures forall |i| p(#[trigger] ex.suffix(i).head(), ex.suffix(i).head_next()),
 {
+    always_unfold::<T>(ex, lift_action(p));
 }
 
 pub proof fn tla_forall_unfold<T, A>(ex: Execution<T>, a_to_p: spec_fn(A) -> TempPred<T>)
@@ -100,6 +102,11 @@ proof fn implies_apply_with_always<T>(ex: Execution<T>, p: TempPred<T>, q: TempP
         always(p).satisfied_by(ex),
     ensures always(q).satisfied_by(ex),
 {
+    always_unfold::<T>(ex, p.implies(q));
+    always_unfold::<T>(ex, p);
+    assert forall |i: nat| #[trigger] q.satisfied_by(ex.suffix(i)) by {
+        implies_apply::<T>(ex.suffix(i), p, q);
+    };
 }
 
 pub proof fn entails_apply<T>(ex: Execution<T>, p: TempPred<T>, q: TempPred<T>)
@@ -108,6 +115,11 @@ pub proof fn entails_apply<T>(ex: Execution<T>, p: TempPred<T>, q: TempPred<T>)
         p.satisfied_by(ex),
     ensures q.satisfied_by(ex),
 {
+    // p.entails(q) = valid(p.implies(q)) = forall |ex2| p.implies(q).satisfied_by(ex2)
+    // So p.implies(q).satisfied_by(ex) holds
+    // p.implies(q).satisfied_by(ex) = p.sat(ex) ==> q.sat(ex)
+    // With p.sat(ex), we get q.sat(ex)
+    assert(p.implies(q).satisfied_by(ex));
 }
 
 proof fn not_proved_by_contraposition<T>(ex: Execution<T>, p: TempPred<T>, q: TempPred<T>)
@@ -121,24 +133,34 @@ proof fn not_eventually_by_always_not<T>(ex: Execution<T>, p: TempPred<T>)
     requires always(not(p)).satisfied_by(ex),
     ensures not(eventually(p)).satisfied_by(ex),
 {
+    always_unfold::<T>(ex, not(p));
 }
 
 proof fn always_propagate_forwards<T>(ex: Execution<T>, p: TempPred<T>, i: nat)
     requires always(p).satisfied_by(ex),
     ensures always(p).satisfied_by(ex.suffix(i)),
 {
+    always_unfold::<T>(ex, p);
+    assert forall |j: nat| #[trigger] p.satisfied_by(ex.suffix(i).suffix(j)) by {
+        execution_equality::<T>(ex.suffix(i + j), ex.suffix(i).suffix(j));
+    };
 }
 
 proof fn always_double<T>(ex: Execution<T>, p: TempPred<T>)
     requires always(p).satisfied_by(ex),
     ensures always(always(p)).satisfied_by(ex),
 {
+    assert forall |i: nat| #[trigger] always(p).satisfied_by(ex.suffix(i)) by {
+        always_propagate_forwards::<T>(ex, p, i);
+    };
 }
 
 pub proof fn always_to_current<T>(ex: Execution<T>, p: TempPred<T>)
     requires always(p).satisfied_by(ex),
     ensures p.satisfied_by(ex),
 {
+    always_unfold::<T>(ex, p);
+    execution_equality::<T>(ex, ex.suffix(0));
 }
 
 proof fn always_to_future<T>(ex: Execution<T>, p: TempPred<T>, i: nat)
@@ -153,6 +175,10 @@ proof fn eventually_propagate_backwards<T>(ex: Execution<T>, p: TempPred<T>, i: 
     requires eventually(p).satisfied_by(ex.suffix(i)),
     ensures eventually(p).satisfied_by(ex),
 {
+    eventually_unfold::<T>(ex.suffix(i), p);
+    let j = eventually_choose_witness::<T>(ex.suffix(i), p);
+    execution_equality::<T>(ex.suffix(i + j), ex.suffix(i).suffix(j));
+    eventually_proved_by_witness::<T>(ex, p, i + j);
 }
 
 proof fn eventually_proved_by_witness<T>(ex: Execution<T>, p: TempPred<T>, witness_idx: nat)
@@ -205,6 +231,9 @@ pub proof fn vacuous_implies<T>(spec: TempPred<T>, p: TempPred<T>, q: TempPred<T
 proof fn always_distributed_by_and<T>(p: TempPred<T>, q: TempPred<T>)
     ensures valid(always(p.and(q)).implies(always(p).and(always(q)))),
 {
+    assert forall |ex| #[trigger] always(p.and(q)).satisfied_by(ex) implies always(p).and(always(q)).satisfied_by(ex) by {
+        always_unfold::<T>(ex, p.and(q));
+    };
 }
 
 proof fn init_invariant_rec<T>(ex: Execution<T>, init: StatePred<T>, next: ActionPred<T>, inv: StatePred<T>, i: nat)
@@ -216,6 +245,15 @@ proof fn init_invariant_rec<T>(ex: Execution<T>, init: StatePred<T>, next: Actio
     ensures inv(ex.suffix(i).head()),
     decreases i,
 {
+    if i == 0 {
+        execution_equality::<T>(ex, ex.suffix(0));
+    } else {
+        init_invariant_rec::<T>(ex, init, next, inv, (i - 1) as nat);
+        assert(inv(ex.suffix((i - 1) as nat).head()));
+        assert(next(ex.suffix((i - 1) as nat).head(), ex.suffix((i - 1) as nat).head_next()));
+        assert(inv(ex.suffix((i - 1) as nat).head_next()));
+        execution_equality::<T>(ex.suffix(i), ex.suffix((i - 1) as nat).suffix(1));
+    }
 }
 
 proof fn always_p_or_eventually_q_rec<T>(ex: Execution<T>, next: TempPred<T>, p: TempPred<T>, q: TempPred<T>, i: nat)
@@ -227,6 +265,15 @@ proof fn always_p_or_eventually_q_rec<T>(ex: Execution<T>, next: TempPred<T>, p:
     ensures p.satisfied_by(ex.suffix(i)),
     decreases i,
 {
+    if i == 0 {
+        execution_equality::<T>(ex, ex.suffix(0));
+    } else {
+        always_p_or_eventually_q_rec::<T>(ex, next, p, q, (i - 1) as nat);
+        assert(p.satisfied_by(ex.suffix((i - 1) as nat)));
+        assert(next.satisfied_by(ex.suffix((i - 1) as nat)));
+        assert(p.satisfied_by(ex.suffix(i)) || q.satisfied_by(ex.suffix(i)));
+        assert(!q.satisfied_by(ex.suffix(i)));
+    }
 }
 
 proof fn always_p_or_eventually_q<T>(ex: Execution<T>, next: TempPred<T>, p: TempPred<T>, q: TempPred<T>)
@@ -235,6 +282,62 @@ proof fn always_p_or_eventually_q<T>(ex: Execution<T>, next: TempPred<T>, p: Tem
         always(next).satisfied_by(ex),
     ensures always(p.implies(always(p).or(eventually(q)))).satisfied_by(ex),
 {
+    always_unfold::<T>(ex, p.and(next).implies(later(p).or(later(q))));
+    always_unfold::<T>(ex, next);
+    assert forall |i: nat| p.implies(always(p).or(eventually(q))).satisfied_by(#[trigger] ex.suffix(i)) by {
+        if p.satisfied_by(ex.suffix(i)) {
+            // Either always(p) holds from ex.suffix(i), or eventually q holds.
+            // Check if q ever holds or not.
+            if forall |idx: nat| !q.satisfied_by(#[trigger] ex.suffix(i).suffix(idx)) {
+                // q never holds from ex.suffix(i). Show always(p) holds from ex.suffix(i).
+                // Set up preconditions for always_p_or_eventually_q_rec:
+                // (1) forall idx, p.sat(ex.suffix(i).suffix(idx)) && next.sat(...) ==> ...
+                assert forall |idx: nat| p.satisfied_by(#[trigger] ex.suffix(i).suffix(idx)) && next.satisfied_by(ex.suffix(i).suffix(idx))
+                    ==> p.satisfied_by(ex.suffix(i).suffix(idx + 1)) || q.satisfied_by(ex.suffix(i).suffix(idx + 1)) by {
+                    // This is a proof by contradiction/direct:
+                    // We have at ex.suffix(i).suffix(idx):
+                    //   p.and(next).implies(later(p).or(later(q))).sat(ex.suffix(i+idx)) [from always_unfold]
+                    //   p.sat and next.sat [from antecedent of this inner forall]
+                    // Show later(p).or(later(q)).sat(ex.suffix(i+idx))
+                    // = p.sat(ex.suffix(i+idx+1)) || q.sat(...)
+                    // = p.sat(ex.suffix(i).suffix(idx+1)) || q.sat(...)
+                    execution_equality::<T>(ex.suffix(i + idx), ex.suffix(i).suffix(idx));
+                    execution_equality::<T>(ex.suffix(i + idx + 1), ex.suffix(i).suffix(idx + 1));
+                    execution_equality::<T>(ex.suffix(i).suffix(idx).suffix(1), ex.suffix(i).suffix(idx + 1));
+                    // Proof: use the fact that p.and(next).implies(...) holds + p && next are antecedent
+                    // The antecedent of this inner forall IS: p.sat(ex.suffix(i).suffix(idx)) && next.sat(...)
+                    // = p.sat(ex.suffix(i+idx)) && next.sat(ex.suffix(i+idx)) [by execution equality]
+                    // These give p.and(next).sat(ex.suffix(i+idx)) [by unfolding and]
+                    // Combined with implies: later(p).or(later(q)).sat(ex.suffix(i+idx))
+                    // = p.sat(ex.suffix(i+idx+1)) || q.sat(...)
+                    // = p.sat(ex.suffix(i).suffix(idx+1)) || q.sat(...)
+                    // Direct proof via forall instantiation:
+                    // Always_unfold gave us: forall j, p.and(next).implies(later(p).or(later(q))).sat(ex.suffix(j))
+                    // with j = i+idx:
+                    assert(p.and(next).implies(later(p).or(later(q))).satisfied_by(ex.suffix(i + idx)));
+                    // Now we need to establish p.and(next).sat(ex.suffix(i+idx))
+                    // = p.sat(ex.suffix(i+idx)) && next.sat(ex.suffix(i+idx))
+                    // The antecedent gives p.sat(ex.suffix(i).suffix(idx)) && next.sat(ex.suffix(i).suffix(idx))
+                    // And we have ex.suffix(i+idx) == ex.suffix(i).suffix(idx) (by execution_equality)
+                    // so p.sat(ex.suffix(i+idx)) is derivable by congruence
+                    // But Verus needs a bit of help:
+                    assert(p.and(next).implies(later(p).or(later(q))).satisfied_by(ex.suffix(i).suffix(idx)));
+                };
+                // (2) forall idx, next.sat(ex.suffix(i).suffix(idx))
+                assert forall |idx: nat| next.satisfied_by(#[trigger] ex.suffix(i).suffix(idx)) by {
+                    execution_equality::<T>(ex.suffix(i + idx), ex.suffix(i).suffix(idx));
+                };
+                // (3) q never holds (given)
+                // (4) p holds at ex.suffix(i) (given)
+                assert forall |j: nat| p.satisfied_by(#[trigger] ex.suffix(i).suffix(j)) by {
+                    always_p_or_eventually_q_rec::<T>(ex.suffix(i), next, p, q, j);
+                };
+            } else {
+                let idx = choose |idx: nat| q.satisfied_by(#[trigger] ex.suffix(i).suffix(idx));
+                eventually_proved_by_witness::<T>(ex.suffix(i), q, idx);
+            }
+        }
+    };
 }
 
 proof fn next_preserves_inv_rec<T>(ex: Execution<T>, next: TempPred<T>, inv: TempPred<T>, i: nat)
@@ -246,6 +349,14 @@ proof fn next_preserves_inv_rec<T>(ex: Execution<T>, next: TempPred<T>, inv: Tem
     ensures inv.satisfied_by(ex.suffix(i)),
     decreases i,
 {
+    if i == 0 {
+        execution_equality::<T>(ex, ex.suffix(0));
+    } else {
+        next_preserves_inv_rec::<T>(ex, next, inv, (i - 1) as nat);
+        assert(inv.satisfied_by(ex.suffix((i - 1) as nat)));
+        assert(next.satisfied_by(ex.suffix((i - 1) as nat)));
+        assert(inv.satisfied_by(ex.suffix(i)));
+    }
 }
 
 proof fn instantiate_entailed_always<T>(ex: Execution<T>, i: nat, spec: TempPred<T>, p: TempPred<T>)
@@ -275,12 +386,22 @@ pub proof fn always_implies_to_leads_to<T>(spec: TempPred<T>, p: TempPred<T>, q:
     requires spec.entails(always(p.implies(q))),
     ensures spec.entails(p.leads_to(q)),
 {
+    assert forall |ex| #[trigger] spec.satisfied_by(ex) implies p.leads_to(q).satisfied_by(ex) by {
+        entails_apply::<T>(ex, spec, always(p.implies(q)));
+        always_unfold::<T>(ex, p.implies(q));
+        assert forall |i: nat| p.satisfied_by(#[trigger] ex.suffix(i)) implies eventually(q).satisfied_by(ex.suffix(i)) by {
+            implies_apply::<T>(ex.suffix(i), p, q);
+            execution_equality::<T>(ex.suffix(i), ex.suffix(i).suffix(0));
+            eventually_proved_by_witness::<T>(ex.suffix(i), q, 0);
+        };
+    };
 }
 
 pub proof fn execution_equality<T>(ex1: Execution<T>, ex2: Execution<T>)
     requires forall |i: nat| #[trigger] (ex1.nat_to_state)(i) == (ex2.nat_to_state)(i),
     ensures ex1 == ex2,
 {
+    assert(ex1.nat_to_state =~= ex2.nat_to_state);
 }
 
 pub proof fn temp_pred_equality<T>(p: TempPred<T>, q: TempPred<T>)
@@ -289,22 +410,53 @@ pub proof fn temp_pred_equality<T>(p: TempPred<T>, q: TempPred<T>)
         q.entails(p),
     ensures p == q,
 {
+    assert(p.pred =~= q.pred) by {
+        assert forall |ex: Execution<T>| #[trigger] (p.pred)(ex) == (q.pred)(ex) by {
+            // p.pred(ex) = p.satisfied_by(ex), q.pred(ex) = q.satisfied_by(ex)
+            // p.entails(q) means: forall ex2, p.sat(ex2) ==> q.sat(ex2)
+            // q.entails(p) means: forall ex2, q.sat(ex2) ==> p.sat(ex2)
+            assert(p.implies(q).satisfied_by(ex));
+            assert(q.implies(p).satisfied_by(ex));
+        };
+    };
 }
 
 pub proof fn always_to_always_later<T>(spec: TempPred<T>, p: TempPred<T>)
     requires spec.entails(always(p)),
     ensures spec.entails(always(later(p))),
 {
+    assert forall |ex| #[trigger] spec.satisfied_by(ex) implies always(later(p)).satisfied_by(ex) by {
+        entails_apply::<T>(ex, spec, always(p));
+        always_unfold::<T>(ex, p);
+        assert forall |i: nat| #[trigger] later(p).satisfied_by(ex.suffix(i)) by {
+            execution_equality::<T>(ex.suffix(i + 1), ex.suffix(i).suffix(1));
+        };
+    };
 }
 
 pub proof fn always_double_equality<T>(p: TempPred<T>)
     ensures always(always(p)) == always(p),
 {
+    assert forall |ex| #[trigger] always(always(p)).satisfied_by(ex) implies always(p).satisfied_by(ex) by {
+        always_to_current::<T>(ex, always(p));
+    };
+    assert forall |ex| #[trigger] always(p).satisfied_by(ex) implies always(always(p)).satisfied_by(ex) by {
+        always_double::<T>(ex, p);
+    };
+    temp_pred_equality::<T>(always(always(p)), always(p));
 }
 
 pub proof fn always_and_equality<T>(p: TempPred<T>, q: TempPred<T>)
     ensures always(p.and(q)) == always(p).and(always(q)),
 {
+    assert forall |ex| #[trigger] always(p.and(q)).satisfied_by(ex) implies always(p).and(always(q)).satisfied_by(ex) by {
+        always_unfold::<T>(ex, p.and(q));
+    };
+    assert forall |ex| #[trigger] always(p).and(always(q)).satisfied_by(ex) implies always(p.and(q)).satisfied_by(ex) by {
+        always_unfold::<T>(ex, p);
+        always_unfold::<T>(ex, q);
+    };
+    temp_pred_equality::<T>(always(p.and(q)), always(p).and(always(q)));
 }
 
 #[macro_export]
@@ -331,17 +483,43 @@ pub use always_and_equality_n_internal;
 proof fn p_and_always_p_equals_always_p<T>(p: TempPred<T>)
     ensures p.and(always(p)) == always(p),
 {
+    assert forall |ex| #[trigger] always(p).satisfied_by(ex) implies p.and(always(p)).satisfied_by(ex) by {
+        always_to_current::<T>(ex, p);
+    };
+    assert forall |ex| #[trigger] p.and(always(p)).satisfied_by(ex) implies always(p).satisfied_by(ex) by {};
+    temp_pred_equality::<T>(p.and(always(p)), always(p));
 }
 
 proof fn a_to_temp_pred_equality<T, A>(p: spec_fn(A) -> TempPred<T>, q: spec_fn(A) -> TempPred<T>)
     requires forall |a: A| #[trigger] p(a).entails(q(a)) && q(a).entails(p(a)),
     ensures p == q,
 {
+    assert forall |a: A| #[trigger] p(a) == q(a) by {
+        temp_pred_equality::<T>(p(a), q(a));
+    };
+    assert(p =~= q);
 }
 
 proof fn tla_exists_equality<T, A>(f: spec_fn(A, T) -> bool)
     ensures lift_state(|t| exists |a| #[trigger] f(a, t)) == tla_exists(|a| lift_state(|t| f(a, t))),
 {
+    let lhs = lift_state(|t| exists |a| #[trigger] f(a, t));
+    let rhs = tla_exists(|a: A| lift_state(|t| f(a, t)));
+    assert forall |ex| #[trigger] lhs.satisfied_by(ex) implies rhs.satisfied_by(ex) by {
+        // lhs.satisfied_by(ex) means exists |a: A| f(a, ex.head())
+        let t = ex.head();
+        assert(exists |a: A| #[trigger] f(a, t));
+        let a = choose |a: A| #[trigger] f(a, t);
+        assert(f(a, ex.head()));
+        tla_exists_proved_by_witness::<T, A>(ex, |a| lift_state(|t| f(a, t)), a);
+    };
+    assert forall |ex| #[trigger] rhs.satisfied_by(ex) implies lhs.satisfied_by(ex) by {
+        tla_exists_unfold::<T, A>(ex, |a| lift_state(|t| f(a, t)));
+        let a = tla_exists_choose_witness::<T, A>(ex, |a| lift_state(|t| f(a, t)));
+        assert(f(a, ex.head()));
+        assert(exists |a2: A| #[trigger] f(a2, ex.head()));
+    };
+    temp_pred_equality::<T>(lhs, rhs);
 }
 
 // prove equality of tla_exists predicates with equality of closures
@@ -367,22 +545,131 @@ pub proof fn tla_forall_p_tla_forall_q_equality<T, A>(p: spec_fn(A) -> TempPred<
 pub proof fn tla_forall_always_equality<T, A>(a_to_p: spec_fn(A) -> TempPred<T>)
     ensures tla_forall(|a: A| always(a_to_p(a))) == always(tla_forall(a_to_p)),
 {
+    let lhs = tla_forall(|a: A| always(a_to_p(a)));
+    let rhs = always(tla_forall(a_to_p));
+    // Show lhs |= rhs
+    assert(lhs.entails(rhs)) by {
+        assert forall |ex: Execution<T>| #[trigger] lhs.satisfied_by(ex) implies rhs.satisfied_by(ex) by {
+            // lhs = tla_forall(|a| always(a_to_p(a)))
+            // lhs.sat(ex) means: for each a, always(a_to_p(a)).sat(ex)
+            // Use tla_forall_unfold on lhs
+            tla_forall_unfold::<T, A>(ex, |a: A| always(a_to_p(a)));
+            // Now we know: forall |a| (|a| always(a_to_p(a)))(a).sat(ex)
+            // which means: forall |a| always(a_to_p(a)).sat(ex)
+            assert forall |i: nat| tla_forall(a_to_p).satisfied_by(#[trigger] ex.suffix(i)) by {
+                assert forall |a: A| #[trigger] a_to_p(a).satisfied_by(ex.suffix(i)) by {
+                    // From tla_forall_unfold: (|a| always(a_to_p(a)))(a).sat(ex) holds
+                    // Need to get always(a_to_p(a)).sat(ex)
+                    assert((|a: A| always(a_to_p(a)))(a).satisfied_by(ex));
+                    always_unfold::<T>(ex, a_to_p(a));
+                };
+            };
+        };
+    };
+    // Show rhs |= lhs
+    assert(rhs.entails(lhs)) by {
+        assert forall |ex: Execution<T>| #[trigger] rhs.satisfied_by(ex) implies lhs.satisfied_by(ex) by {
+            always_unfold::<T>(ex, tla_forall(a_to_p));
+            assert forall |a: A| #[trigger] always(a_to_p(a)).satisfied_by(ex) by {
+                assert forall |i: nat| #[trigger] a_to_p(a).satisfied_by(ex.suffix(i)) by {
+                    tla_forall_unfold::<T, A>(ex.suffix(i), a_to_p);
+                };
+            };
+        };
+    };
+    temp_pred_equality::<T>(lhs, rhs);
 }
 
 pub proof fn tla_forall_always_equality_variant<T, A>(a_to_always: spec_fn(A) -> TempPred<T>, a_to_p: spec_fn(A) -> TempPred<T>)
     requires forall |a: A| #![trigger a_to_always(a)] a_to_always(a).entails((|a: A| always(a_to_p(a)))(a)) && ((|a: A| always(a_to_p(a)))(a)).entails(a_to_always(a)),
     ensures tla_forall(a_to_always) == always(tla_forall(a_to_p)),
 {
+    // First show tla_forall(a_to_always) == tla_forall(|a: A| always(a_to_p(a)))
+    assert(tla_forall(a_to_always) == tla_forall(|a: A| always(a_to_p(a)))) by {
+        let f1 = a_to_always;
+        let f2 = |a: A| always(a_to_p(a));
+        assert forall |a: A| #[trigger] f1(a) == f2(a) by {
+            temp_pred_equality::<T>(a_to_always(a), (|a: A| always(a_to_p(a)))(a));
+        };
+        tla_forall_p_tla_forall_q_equality::<T, A>(f1, f2);
+    };
+    tla_forall_always_equality::<T, A>(a_to_p);
 }
 
 proof fn tla_forall_not_equality<T, A>(a_to_p: spec_fn(A) -> TempPred<T>)
     ensures tla_forall(|a: A| not(a_to_p(a))) == not(tla_exists(a_to_p)),
 {
+    // Use the a_to_not_p helper to avoid lambda beta-reduction issues
+    let a_to_not_p: spec_fn(A) -> TempPred<T> = |a: A| not(a_to_p(a));
+    // Note: a_to_not_p(a) = not(a_to_p(a)) by definition
+    // tla_forall(a_to_not_p) and tla_forall(|a: A| not(a_to_p(a))) should be equal by eta-expansion
+    assert(tla_forall(a_to_not_p) == tla_forall(|a: A| not(a_to_p(a))));
+    let lhs = tla_forall(a_to_not_p);
+    let rhs = not(tla_exists(a_to_p));
+    assert forall |ex: Execution<T>| #[trigger] lhs.satisfied_by(ex) implies rhs.satisfied_by(ex) by {
+        // lhs = tla_forall(a_to_not_p), so lhs.sat(ex) = forall a, a_to_not_p(a).sat(ex)
+        //     = forall a, not(a_to_p(a)).sat(ex)  = forall a, !a_to_p(a).sat(ex)
+        tla_forall_unfold::<T, A>(ex, a_to_not_p);
+        // forall |a| a_to_not_p(a).sat(ex) = forall |a| not(a_to_p(a)).sat(ex) = forall |a| !a_to_p(a).sat(ex)
+        assert(!tla_exists(a_to_p).satisfied_by(ex)) by {
+            if tla_exists(a_to_p).satisfied_by(ex) {
+                tla_exists_unfold::<T, A>(ex, a_to_p);
+                let a = tla_exists_choose_witness::<T, A>(ex, a_to_p);
+                // a_to_p(a).sat(ex) is true
+                // a_to_not_p(a).sat(ex) is true (from forall)
+                // a_to_not_p(a) = not(a_to_p(a)), so not(a_to_p(a)).sat(ex) = !a_to_p(a).sat(ex)
+                assert(a_to_not_p(a).satisfied_by(ex));
+                // a_to_not_p(a) = not(a_to_p(a))
+                assert(!a_to_p(a).satisfied_by(ex));
+                assert(false);
+            }
+        };
+    };
+    assert forall |ex: Execution<T>| #[trigger] rhs.satisfied_by(ex) implies lhs.satisfied_by(ex) by {
+        // rhs.sat(ex) = !tla_exists(a_to_p).sat(ex) = !exists a, a_to_p(a).sat(ex)
+        // = forall a, !a_to_p(a).sat(ex) = forall a, a_to_not_p(a).sat(ex) = lhs.sat(ex)
+        assert forall |a: A| #[trigger] a_to_not_p(a).satisfied_by(ex) by {
+            assert(!a_to_p(a).satisfied_by(ex)) by {
+                if a_to_p(a).satisfied_by(ex) {
+                    tla_exists_proved_by_witness::<T, A>(ex, a_to_p, a);
+                    assert(false);
+                }
+            };
+        };
+    };
+    temp_pred_equality::<T>(lhs, rhs);
+    // Now chain: tla_forall(|a| not(a_to_p(a))) == tla_forall(a_to_not_p) == rhs
+    // already shown above: tla_forall(a_to_not_p) == not(tla_exists(a_to_p))
 }
 
 proof fn tla_forall_and_equality<T, A>(a_to_p: spec_fn(A) -> TempPred<T>, q: TempPred<T>)
     ensures tla_forall(|a: A| a_to_p(a).and(q)) == tla_forall(a_to_p).and(q),
 {
+    let a_to_p_and_q: spec_fn(A) -> TempPred<T> = |a: A| a_to_p(a).and(q);
+    assert(tla_forall(a_to_p_and_q) == tla_forall(|a: A| a_to_p(a).and(q)));
+    let lhs = tla_forall(a_to_p_and_q);
+    let rhs = tla_forall(a_to_p).and(q);
+    assert forall |ex| #[trigger] lhs.satisfied_by(ex) implies rhs.satisfied_by(ex) by {
+        tla_forall_unfold::<T, A>(ex, a_to_p_and_q);
+        // forall a, a_to_p_and_q(a).sat(ex) = forall a, (a_to_p(a).and(q)).sat(ex)
+        // = forall a, a_to_p(a).sat(ex) && q.sat(ex)
+        assert forall |a: A| #[trigger] a_to_p(a).satisfied_by(ex) by {
+            assert(a_to_p_and_q(a).satisfied_by(ex));
+        };
+        // Also, q must hold: from any a, a_to_p_and_q(a) = a_to_p(a).and(q) sat(ex) gives q.sat(ex)
+        // But we need at least one a to instantiate. Use the same trick as above.
+        assert(q.satisfied_by(ex)) by {
+            let a = choose |a: A| #[trigger] a_to_p_and_q(a).satisfied_by(ex) || true;
+            assert(a_to_p_and_q(a).satisfied_by(ex));
+        };
+    };
+    assert forall |ex| #[trigger] rhs.satisfied_by(ex) implies lhs.satisfied_by(ex) by {
+        tla_forall_unfold::<T, A>(ex, a_to_p);
+        assert forall |a: A| #[trigger] a_to_p_and_q(a).satisfied_by(ex) by {
+            assert(a_to_p(a).satisfied_by(ex));
+        };
+    };
+    temp_pred_equality::<T>(lhs, rhs);
 }
 
 pub proof fn tla_forall_apply<T, A>(a_to_p: spec_fn(A) -> TempPred<T>, a: A)
@@ -398,11 +685,45 @@ pub proof fn always_tla_forall_apply<T, A>(spec: TempPred<T>, a_to_p: spec_fn(A)
     requires spec.entails(always(tla_forall(a_to_p))),
     ensures spec.entails(always(a_to_p(a))),
 {
+    assert forall |ex| #[trigger] spec.satisfied_by(ex) implies always(a_to_p(a)).satisfied_by(ex) by {
+        entails_apply::<T>(ex, spec, always(tla_forall(a_to_p)));
+        always_unfold::<T>(ex, tla_forall(a_to_p));
+        assert forall |i: nat| #[trigger] a_to_p(a).satisfied_by(ex.suffix(i)) by {
+            tla_forall_unfold::<T, A>(ex.suffix(i), a_to_p);
+        };
+    };
 }
 
 proof fn tla_forall_or_equality<T, A>(a_to_p: spec_fn(A) -> TempPred<T>, q: TempPred<T>)
     ensures tla_forall(|a: A| a_to_p(a).or(q)) == tla_forall(a_to_p).or(q),
 {
+    let a_to_p_or_q: spec_fn(A) -> TempPred<T> = |a: A| a_to_p(a).or(q);
+    assert(tla_forall(a_to_p_or_q) == tla_forall(|a: A| a_to_p(a).or(q)));
+    let lhs = tla_forall(a_to_p_or_q);
+    let rhs = tla_forall(a_to_p).or(q);
+    assert forall |ex| #[trigger] lhs.satisfied_by(ex) implies rhs.satisfied_by(ex) by {
+        tla_forall_unfold::<T, A>(ex, a_to_p_or_q);
+        // forall a, a_to_p_or_q(a).sat(ex) = forall a, (a_to_p(a) || q).sat(ex)
+        if !q.satisfied_by(ex) {
+            // for all a, a_to_p(a).sat(ex) must hold
+            assert forall |a: A| #[trigger] a_to_p(a).satisfied_by(ex) by {
+                assert(a_to_p_or_q(a).satisfied_by(ex));
+                // a_to_p_or_q(a) = a_to_p(a).or(q), and !q.sat(ex), so a_to_p(a).sat(ex)
+            };
+        }
+    };
+    assert forall |ex| #[trigger] rhs.satisfied_by(ex) implies lhs.satisfied_by(ex) by {
+        if tla_forall(a_to_p).satisfied_by(ex) {
+            tla_forall_unfold::<T, A>(ex, a_to_p);
+            assert forall |a: A| #[trigger] a_to_p_or_q(a).satisfied_by(ex) by {
+                assert(a_to_p(a).satisfied_by(ex));
+            };
+        } else {
+            // q.sat(ex) must hold (since rhs = tla_forall(a_to_p).or(q))
+            assert forall |a: A| #[trigger] a_to_p_or_q(a).satisfied_by(ex) by {};
+        }
+    };
+    temp_pred_equality::<T>(lhs, rhs);
 }
 
 // because Verus is bad at reasoning over closures,
@@ -410,36 +731,261 @@ proof fn tla_forall_or_equality<T, A>(a_to_p: spec_fn(A) -> TempPred<T>, q: Temp
 pub proof fn tla_exists_and_equality<T, A>(a_to_p: spec_fn(A) -> TempPred<T>, q: TempPred<T>)
     ensures tla_exists(|a: A| a_to_p(a).and(q)) == tla_exists(a_to_p).and(q),
 {
+    let lhs = tla_exists(|a: A| a_to_p(a).and(q));
+    let rhs = tla_exists(a_to_p).and(q);
+    assert forall |ex| #[trigger] lhs.satisfied_by(ex) implies rhs.satisfied_by(ex) by {
+        tla_exists_unfold::<T, A>(ex, |a: A| a_to_p(a).and(q));
+        let a = tla_exists_choose_witness::<T, A>(ex, |a: A| a_to_p(a).and(q));
+        tla_exists_proved_by_witness::<T, A>(ex, a_to_p, a);
+    };
+    assert forall |ex| #[trigger] rhs.satisfied_by(ex) implies lhs.satisfied_by(ex) by {
+        tla_exists_unfold::<T, A>(ex, a_to_p);
+        let a = tla_exists_choose_witness::<T, A>(ex, a_to_p);
+        tla_exists_proved_by_witness::<T, A>(ex, |a: A| a_to_p(a).and(q), a);
+    };
+    temp_pred_equality::<T>(lhs, rhs);
 }
 
 pub proof fn tla_exists_or_equality<T, A>(a_to_p: spec_fn(A) -> TempPred<T>, q: TempPred<T>)
     ensures tla_exists(|a: A| a_to_p(a).or(q)) == tla_exists(a_to_p).or(q),
 {
+    let lhs = tla_exists(|a: A| a_to_p(a).or(q));
+    let rhs = tla_exists(a_to_p).or(q);
+    assert forall |ex| #[trigger] lhs.satisfied_by(ex) implies rhs.satisfied_by(ex) by {
+        tla_exists_unfold::<T, A>(ex, |a: A| a_to_p(a).or(q));
+        let a = tla_exists_choose_witness::<T, A>(ex, |a: A| a_to_p(a).or(q));
+        if a_to_p(a).satisfied_by(ex) {
+            tla_exists_proved_by_witness::<T, A>(ex, a_to_p, a);
+        }
+    };
+    assert forall |ex| #[trigger] rhs.satisfied_by(ex) implies lhs.satisfied_by(ex) by {
+        if tla_exists(a_to_p).satisfied_by(ex) {
+            tla_exists_unfold::<T, A>(ex, a_to_p);
+            let a = tla_exists_choose_witness::<T, A>(ex, a_to_p);
+            tla_exists_proved_by_witness::<T, A>(ex, |a: A| a_to_p(a).or(q), a);
+        } else {
+            // q holds
+            // rhs = tla_exists(a_to_p).or(q), and tla_exists(a_to_p) is false, so q.satisfied_by(ex)
+            assert(q.satisfied_by(ex));
+            // We need some witness a such that a_to_p(a).or(q) holds
+            // Use the witness from any element satisfying a_to_p OR just show lhs directly
+            // Since tla_exists(a_to_p) is false, it holds vacuously -- but we need to show lhs
+            // lhs = tla_exists(|a: A| a_to_p(a).or(q))
+            // Since q holds, a_to_p(a).or(q) holds for all a, so lhs holds iff there exists some a
+            // Actually, lhs = tla_exists(|a: A| a_to_p(a).or(q)) means exists |a| (a_to_p(a).or(q)).satisfied_by(ex)
+            // Since q.satisfied_by(ex), for any a, (a_to_p(a).or(q)).satisfied_by(ex)
+            // But we need to get A to be nonempty somehow
+            // Use: tla_exists(a_to_p) is false means forall a, !a_to_p(a).satisfied_by(ex)
+            // But we still need some a...
+            // Trick: use tla_forall applied to a_to_p to get an a
+            // Actually, use the fact that tla_exists(a_to_p) is false which means lhs (from rhs->lhs direction for the and case):
+            // rhs = tla_exists(a_to_p).or(q), lhs = tla_exists(|a| a_to_p(a).or(q))
+            // We want: lhs.satisfied_by(ex), i.e., exists |a| (a_to_p(a).or(q)).satisfied_by(ex)
+            // Since q holds, we need any a. Use: assume A is nonempty via ghost var.
+            // In Verus, we can use "let a: A = arbitrary();" in spec context? No, arbitrary() is exec.
+            // Better: use tla_forall on some dummy predicate... or show via entailment
+            // Actually we can use: tla_exists_or_equality: lhs and rhs are equal, so satisfied_by lhs if rhs
+            // This is circular! Let me restructure.
+            // REAL fix: show lhs = rhs by extensionality using tla_exists_p_tla_exists_q_equality
+            // or just prove via: assert that lhs is always true when q is true
+            // lhs.satisfied_by(ex) holds because for any a, (a_to_p(a) || q)(ex) since q(ex)
+            // But this requires some a to witness...
+            // Use tla_forall(a_to_p) is always well-defined and provides info:
+            // We can choose: let a = tla_exists_choose_witness(ex, |a| true_pred()) -- doesn't exist
+            // Alternative: restructure proof to avoid this case
+            // tla_exists_or_equality = tla_exists(|a| a_to_p(a).or(q)) == tla_exists(a_to_p).or(q)
+            // RHS direction: rhs -> lhs: if rhs holds, then either tla_exists(a_to_p) or q
+            //   case tla_exists(a_to_p): done above
+            //   case q: need to show lhs = tla_exists(|a| a_to_p(a).or(q))
+            //     lhs is tla_exists(|a| p_a.or(q)). This is true iff exists a s.t. (p_a.or(q)).sat(ex)
+            //     Since q.sat(ex), we need any a of type A.
+            //     In Verus, a type A is always nonempty in the ghost/spec world by the inhabited axiom.
+            //     Use: spec fn any_a<A>() -> A { choose |a: A| #[trigger] true }
+            //     But this also needs a trigger. Let's use a special helper:
+            assert(lhs.satisfied_by(ex)) by {
+                // We know q.satisfied_by(ex). We need to construct tla_exists(|a:A| a_to_p(a).or(q)).
+                // Use: the fact that rhs = tla_exists(a_to_p).or(q) holds
+                // and (tla_exists(a_to_p)).satisfied_by(ex) is false
+                // So we're trying to show lhs from q alone.
+                // The key insight: lhs.satisfied_by(ex) means the exists in lhs holds.
+                // Since TempPred is over Executions, and lhs = tla_exists(|a:A| ...),
+                // lhs.satisfied_by(ex) iff exists |a:A| (|a:A| a_to_p(a).or(q))(a).satisfied_by(ex)
+                // The latter is a_to_p(a).or(q) for any specific a.
+                // We can choose any a using: let a = choose |a: A| a_to_p(a).satisfied_by(ex) || !a_to_p(a).satisfied_by(ex);
+                let a = choose |a: A| #[trigger] a_to_p(a).satisfied_by(ex) || true;
+                tla_exists_proved_by_witness::<T, A>(ex, |a: A| a_to_p(a).or(q), a);
+            };
+        }
+    };
+    temp_pred_equality::<T>(lhs, rhs);
 }
 
 proof fn tla_forall_implies_equality1<T, A>(a_to_p: spec_fn(A) -> TempPred<T>, q: TempPred<T>)
     ensures tla_forall(|a: A| a_to_p(a).implies(q)) == tla_exists(a_to_p).implies(q),
 {
+    let a_to_p_implies_q: spec_fn(A) -> TempPred<T> = |a: A| a_to_p(a).implies(q);
+    assert(tla_forall(a_to_p_implies_q) == tla_forall(|a: A| a_to_p(a).implies(q)));
+    let lhs = tla_forall(a_to_p_implies_q);
+    let rhs = tla_exists(a_to_p).implies(q);
+    assert forall |ex| #[trigger] lhs.satisfied_by(ex) implies rhs.satisfied_by(ex) by {
+        tla_forall_unfold::<T, A>(ex, a_to_p_implies_q);
+        if tla_exists(a_to_p).satisfied_by(ex) {
+            tla_exists_unfold::<T, A>(ex, a_to_p);
+            let a = tla_exists_choose_witness::<T, A>(ex, a_to_p);
+            // a_to_p_implies_q(a).sat(ex) = a_to_p(a).implies(q).sat(ex)
+            assert(a_to_p_implies_q(a).satisfied_by(ex));
+            assert(a_to_p(a).implies(q).satisfied_by(ex));
+            implies_apply::<T>(ex, a_to_p(a), q);
+        }
+    };
+    assert forall |ex| #[trigger] rhs.satisfied_by(ex) implies lhs.satisfied_by(ex) by {
+        if tla_exists(a_to_p).satisfied_by(ex) {
+            implies_apply::<T>(ex, tla_exists(a_to_p), q);
+        }
+        // Show lhs: forall a, a_to_p_implies_q(a).sat(ex) = forall a, a_to_p(a).implies(q).sat(ex)
+        // Case 1: tla_exists(a_to_p).sat(ex) -> q.sat(ex) -> forall a, a_to_p(a).implies(q).sat(ex) trivially
+        // Case 2: !tla_exists(a_to_p).sat(ex) -> forall a, !a_to_p(a).sat(ex) -> a_to_p(a).implies(q).sat(ex) vacuously
+        assert forall |a: A| #[trigger] a_to_p_implies_q(a).satisfied_by(ex) by {
+            // a_to_p_implies_q(a) = a_to_p(a).implies(q)
+            // If !a_to_p(a).sat(ex), done vacuously
+            // If a_to_p(a).sat(ex), then tla_exists(a_to_p).sat(ex), so q.sat(ex) (from above)
+        };
+    };
+    temp_pred_equality::<T>(lhs, rhs);
 }
 
 proof fn tla_forall_implies_equality2<T, A>(p: TempPred<T>, a_to_q: spec_fn(A) -> TempPred<T>)
     ensures tla_forall(|a: A| p.implies(a_to_q(a))) == p.implies(tla_forall(a_to_q)),
 {
+    let p_implies_a_to_q: spec_fn(A) -> TempPred<T> = |a: A| p.implies(a_to_q(a));
+    assert(tla_forall(p_implies_a_to_q) == tla_forall(|a: A| p.implies(a_to_q(a))));
+    let lhs = tla_forall(p_implies_a_to_q);
+    let rhs = p.implies(tla_forall(a_to_q));
+    assert forall |ex| #[trigger] lhs.satisfied_by(ex) implies rhs.satisfied_by(ex) by {
+        tla_forall_unfold::<T, A>(ex, p_implies_a_to_q);
+        if p.satisfied_by(ex) {
+            assert forall |a: A| #[trigger] a_to_q(a).satisfied_by(ex) by {
+                assert(p_implies_a_to_q(a).satisfied_by(ex));
+                assert(p.implies(a_to_q(a)).satisfied_by(ex));
+                implies_apply::<T>(ex, p, a_to_q(a));
+            };
+        }
+    };
+    assert forall |ex| #[trigger] rhs.satisfied_by(ex) implies lhs.satisfied_by(ex) by {
+        if p.satisfied_by(ex) {
+            implies_apply::<T>(ex, p, tla_forall(a_to_q));
+            tla_forall_unfold::<T, A>(ex, a_to_q);
+        }
+        assert forall |a: A| #[trigger] p_implies_a_to_q(a).satisfied_by(ex) by {
+            // p_implies_a_to_q(a) = p.implies(a_to_q(a))
+            // If p.sat(ex): from above, a_to_q(a).sat(ex)
+            // If !p.sat(ex): vacuously true
+        };
+    };
+    temp_pred_equality::<T>(lhs, rhs);
 }
 
 proof fn tla_exists_implies_equality1<T, A>(p: TempPred<T>, a_to_q: spec_fn(A) -> TempPred<T>)
     ensures tla_exists(|a: A| p.implies(a_to_q(a))) == p.implies(tla_exists(a_to_q)),
 {
+    let lhs = tla_exists(|a: A| p.implies(a_to_q(a)));
+    let rhs = p.implies(tla_exists(a_to_q));
+    assert forall |ex| #[trigger] lhs.satisfied_by(ex) implies rhs.satisfied_by(ex) by {
+        tla_exists_unfold::<T, A>(ex, |a: A| p.implies(a_to_q(a)));
+        let a = tla_exists_choose_witness::<T, A>(ex, |a: A| p.implies(a_to_q(a)));
+        if p.satisfied_by(ex) {
+            implies_apply::<T>(ex, p, a_to_q(a));
+            tla_exists_proved_by_witness::<T, A>(ex, a_to_q, a);
+        }
+    };
+    assert forall |ex| #[trigger] rhs.satisfied_by(ex) implies lhs.satisfied_by(ex) by {
+        if p.satisfied_by(ex) {
+            implies_apply::<T>(ex, p, tla_exists(a_to_q));
+            tla_exists_unfold::<T, A>(ex, a_to_q);
+            let a = tla_exists_choose_witness::<T, A>(ex, a_to_q);
+            tla_exists_proved_by_witness::<T, A>(ex, |a: A| p.implies(a_to_q(a)), a);
+        } else {
+            // p is false, so p.implies(a_to_q(a)) is vacuously true for any a
+            // Pick any a: A using a non-trivial choose expression
+            let a = choose |a: A| #[trigger] a_to_q(a).satisfied_by(ex) || true;
+            tla_exists_proved_by_witness::<T, A>(ex, |a: A| p.implies(a_to_q(a)), a);
+        }
+    };
+    temp_pred_equality::<T>(lhs, rhs);
 }
 
 proof fn tla_forall_leads_to_equality1<T, A>(a_to_p: spec_fn(A) -> TempPred<T>, q: TempPred<T>)
     ensures tla_forall(|a: A| a_to_p(a).leads_to(q)) == tla_exists(a_to_p).leads_to(q),
 {
+    // a_to_p(a).leads_to(q) = always(a_to_p(a).implies(eventually(q)))
+    tla_forall_implies_equality1::<T, A>(a_to_p, eventually(q));
+    let a_to_p_leads_to_q: spec_fn(A) -> TempPred<T> = |a: A| a_to_p(a).leads_to(q);
+    assert(tla_forall(a_to_p_leads_to_q) == tla_forall(|a: A| a_to_p(a).leads_to(q)));
+    let lhs = tla_forall(a_to_p_leads_to_q);
+    let rhs = tla_exists(a_to_p).leads_to(q);
+    assert forall |ex| #[trigger] lhs.satisfied_by(ex) implies rhs.satisfied_by(ex) by {
+        tla_forall_unfold::<T, A>(ex, a_to_p_leads_to_q);
+        assert forall |i: nat| tla_exists(a_to_p).satisfied_by(#[trigger] ex.suffix(i)) implies eventually(q).satisfied_by(ex.suffix(i)) by {
+            tla_exists_unfold::<T, A>(ex.suffix(i), a_to_p);
+            let a = tla_exists_choose_witness::<T, A>(ex.suffix(i), a_to_p);
+            // a_to_p_leads_to_q(a).sat(ex) = a_to_p(a).leads_to(q).sat(ex)
+            assert(a_to_p_leads_to_q(a).satisfied_by(ex));
+            assert(a_to_p(a).leads_to(q).satisfied_by(ex));
+            leads_to_unfold::<T>(ex, a_to_p(a), q);
+            implies_apply::<T>(ex.suffix(i), a_to_p(a), eventually(q));
+        };
+    };
+    assert forall |ex| #[trigger] rhs.satisfied_by(ex) implies lhs.satisfied_by(ex) by {
+        leads_to_unfold::<T>(ex, tla_exists(a_to_p), q);
+        assert forall |a: A| #[trigger] a_to_p_leads_to_q(a).satisfied_by(ex) by {
+            // a_to_p_leads_to_q(a) = a_to_p(a).leads_to(q)
+            assert forall |i: nat| a_to_p(a).satisfied_by(#[trigger] ex.suffix(i)) implies eventually(q).satisfied_by(ex.suffix(i)) by {
+                tla_exists_proved_by_witness::<T, A>(ex.suffix(i), a_to_p, a);
+                implies_apply::<T>(ex.suffix(i), tla_exists(a_to_p), eventually(q));
+            };
+        };
+    };
+    temp_pred_equality::<T>(lhs, rhs);
 }
 
 proof fn tla_forall_always_implies_equality2<T, A>(p: TempPred<T>, a_to_q: spec_fn(A) -> TempPred<T>)
     ensures tla_forall(|a: A| always(p.implies(a_to_q(a)))) == always(p.implies(tla_forall(a_to_q))),
 {
+    // tla_forall(|a: A| always(p.implies(a_to_q(a))))
+    // == always(tla_forall(|a: A| p.implies(a_to_q(a))))  [tla_forall_always_equality]
+    // == always(p.implies(tla_forall(a_to_q)))             [tla_forall_implies_equality2]
+    tla_forall_implies_equality2::<T, A>(p, a_to_q);
+    let a_to_always_p_implies_q: spec_fn(A) -> TempPred<T> = |a: A| always(p.implies(a_to_q(a)));
+    assert(tla_forall(a_to_always_p_implies_q) == tla_forall(|a: A| always(p.implies(a_to_q(a)))));
+    let lhs = tla_forall(a_to_always_p_implies_q);
+    let rhs = always(p.implies(tla_forall(a_to_q)));
+    assert forall |ex| #[trigger] lhs.satisfied_by(ex) implies rhs.satisfied_by(ex) by {
+        tla_forall_unfold::<T, A>(ex, a_to_always_p_implies_q);
+        // forall a, a_to_always_p_implies_q(a).sat(ex) = forall a, always(p.implies(a_to_q(a))).sat(ex)
+        assert forall |i: nat| p.implies(tla_forall(a_to_q)).satisfied_by(#[trigger] ex.suffix(i)) by {
+            if p.satisfied_by(ex.suffix(i)) {
+                assert forall |a: A| #[trigger] a_to_q(a).satisfied_by(ex.suffix(i)) by {
+                    assert(a_to_always_p_implies_q(a).satisfied_by(ex));
+                    assert(always(p.implies(a_to_q(a))).satisfied_by(ex));
+                    always_unfold::<T>(ex, p.implies(a_to_q(a)));
+                    implies_apply::<T>(ex.suffix(i), p, a_to_q(a));
+                };
+            }
+        };
+    };
+    assert forall |ex| #[trigger] rhs.satisfied_by(ex) implies lhs.satisfied_by(ex) by {
+        always_unfold::<T>(ex, p.implies(tla_forall(a_to_q)));
+        assert forall |a: A| #[trigger] a_to_always_p_implies_q(a).satisfied_by(ex) by {
+            // a_to_always_p_implies_q(a) = always(p.implies(a_to_q(a)))
+            assert forall |i: nat| p.implies(a_to_q(a)).satisfied_by(#[trigger] ex.suffix(i)) by {
+                if p.satisfied_by(ex.suffix(i)) {
+                    implies_apply::<T>(ex.suffix(i), p, tla_forall(a_to_q));
+                    tla_forall_unfold::<T, A>(ex.suffix(i), a_to_q);
+                }
+            };
+        };
+    };
+    temp_pred_equality::<T>(lhs, rhs);
 }
 
 // forall and always are commutative
@@ -460,6 +1006,14 @@ proof fn spec_entails_always_tla_forall<T, A>(spec: TempPred<T>, a_to_p: spec_fn
     requires forall |a: A| spec.entails(always(#[trigger] a_to_p(a))),
     ensures spec.entails(always(tla_forall(a_to_p))),
 {
+    assert forall |ex| #[trigger] spec.satisfied_by(ex) implies always(tla_forall(a_to_p)).satisfied_by(ex) by {
+        assert forall |i: nat| tla_forall(a_to_p).satisfied_by(#[trigger] ex.suffix(i)) by {
+            assert forall |a: A| #[trigger] a_to_p(a).satisfied_by(ex.suffix(i)) by {
+                entails_apply::<T>(ex, spec, always(a_to_p(a)));
+                always_unfold::<T>(ex, a_to_p(a));
+            };
+        };
+    };
 }
 
 // lift forall from within always
@@ -482,12 +1036,28 @@ pub proof fn spec_entails_tla_forall<T, A>(spec: TempPred<T>, a_to_p: spec_fn(A)
     requires forall |a: A| spec.entails(#[trigger] a_to_p(a)),
     ensures spec.entails(tla_forall(a_to_p)),
 {
+    assert forall |ex| #[trigger] spec.satisfied_by(ex) implies tla_forall(a_to_p).satisfied_by(ex) by {
+        assert forall |a: A| #[trigger] a_to_p(a).satisfied_by(ex) by {
+            entails_apply::<T>(ex, spec, a_to_p(a));
+        };
+    };
 }
 
 pub proof fn always_implies_forall_intro<T, A>(spec: TempPred<T>, p: TempPred<T>, a_to_q: spec_fn(A) -> TempPred<T>)
     requires forall |a: A| #[trigger] spec.entails(always(p.implies(a_to_q(a)))),
     ensures spec.entails(always(p.implies(tla_forall(a_to_q)))),
 {
+    assert forall |ex| #[trigger] spec.satisfied_by(ex) implies always(p.implies(tla_forall(a_to_q))).satisfied_by(ex) by {
+        assert forall |i: nat| p.implies(tla_forall(a_to_q)).satisfied_by(#[trigger] ex.suffix(i)) by {
+            if p.satisfied_by(ex.suffix(i)) {
+                assert forall |a: A| #[trigger] a_to_q(a).satisfied_by(ex.suffix(i)) by {
+                    entails_apply::<T>(ex, spec, always(p.implies(a_to_q(a))));
+                    always_unfold::<T>(ex, p.implies(a_to_q(a)));
+                    implies_apply::<T>(ex.suffix(i), p, a_to_q(a));
+                };
+            }
+        };
+    };
 }
 
 // combines always leads to
@@ -534,6 +1104,15 @@ pub proof fn leads_to_exists_intro<T, A>(spec: TempPred<T>, a_to_p: spec_fn(A) -
     requires forall |a: A| #[trigger] spec.entails(a_to_p(a).leads_to(q)),
     ensures spec.entails(tla_exists(a_to_p).leads_to(q)),
 {
+    assert forall |ex| #[trigger] spec.satisfied_by(ex) implies tla_exists(a_to_p).leads_to(q).satisfied_by(ex) by {
+        assert forall |i: nat| tla_exists(a_to_p).satisfied_by(#[trigger] ex.suffix(i)) implies eventually(q).satisfied_by(ex.suffix(i)) by {
+            tla_exists_unfold::<T, A>(ex.suffix(i), a_to_p);
+            let a = tla_exists_choose_witness::<T, A>(ex.suffix(i), a_to_p);
+            entails_apply::<T>(ex, spec, a_to_p(a).leads_to(q));
+            leads_to_unfold::<T>(ex, a_to_p(a), q);
+            implies_apply::<T>(ex.suffix(i), a_to_p(a), eventually(q));
+        };
+    };
 }
 
 // leads to tla_exists proved by witness
@@ -593,6 +1172,10 @@ pub proof fn use_tla_forall<T, A>(spec: TempPred<T>, a_to_p: spec_fn(A) -> TempP
     requires spec.entails(tla_forall(a_to_p)),
     ensures spec.entails(a_to_p(a)),
 {
+    assert forall |ex| #[trigger] spec.satisfied_by(ex) implies a_to_p(a).satisfied_by(ex) by {
+        entails_apply::<T>(ex, spec, tla_forall(a_to_p));
+        tla_forall_unfold::<T, A>(ex, a_to_p);
+    };
 }
 
 // Obviously p ~> p is valid
@@ -601,6 +1184,12 @@ pub proof fn use_tla_forall<T, A>(spec: TempPred<T>, a_to_p: spec_fn(A) -> TempP
 pub proof fn leads_to_self_temp<T>(p: TempPred<T>)
     ensures valid(p.leads_to(p)),
 {
+    assert forall |ex| #[trigger] p.leads_to(p).satisfied_by(ex) by {
+        assert forall |i: nat| p.satisfied_by(#[trigger] ex.suffix(i)) implies eventually(p).satisfied_by(ex.suffix(i)) by {
+            execution_equality::<T>(ex.suffix(i), ex.suffix(i).suffix(0));
+            eventually_proved_by_witness::<T>(ex.suffix(i), p, 0);
+        };
+    };
 }
 
 // Entails p if entails always p
@@ -612,6 +1201,10 @@ pub proof fn eliminate_always<T>(spec: TempPred<T>, p: TempPred<T>)
     requires spec.entails(always(p)),
     ensures spec.entails(p),
 {
+    assert forall |ex| #[trigger] spec.satisfied_by(ex) implies p.satisfied_by(ex) by {
+        entails_apply::<T>(ex, spec, always(p));
+        always_to_current::<T>(ex, p);
+    };
 }
 
 pub proof fn leads_to_eliminate_always<T>(spec: TempPred<T>, p: TempPred<T>, q: TempPred<T>)
@@ -647,6 +1240,20 @@ pub proof fn always_entails_current<T>(p: TempPred<T>)
 pub proof fn entails_and_temp<T>(spec: TempPred<T>, p: TempPred<T>, q: TempPred<T>)
     ensures spec.entails(p.and(q)) <==> spec.entails(p) && spec.entails(q),
 {
+    if spec.entails(p.and(q)) {
+        assert forall |ex| #[trigger] spec.satisfied_by(ex) implies p.satisfied_by(ex) by {
+            entails_apply::<T>(ex, spec, p.and(q));
+        };
+        assert forall |ex| #[trigger] spec.satisfied_by(ex) implies q.satisfied_by(ex) by {
+            entails_apply::<T>(ex, spec, p.and(q));
+        };
+    }
+    if spec.entails(p) && spec.entails(q) {
+        assert forall |ex| #[trigger] spec.satisfied_by(ex) implies p.and(q).satisfied_by(ex) by {
+            entails_apply::<T>(ex, spec, p);
+            entails_apply::<T>(ex, spec, q);
+        };
+    }
 }
 
 // Entails
@@ -950,6 +1557,10 @@ pub proof fn entails_and_different_temp<T>(spec1: TempPred<T>, spec2: TempPred<T
         spec2.entails(q),
     ensures spec1.and(spec2).entails(p.and(q)),
 {
+    assert forall |ex| #[trigger] spec1.and(spec2).satisfied_by(ex) implies p.and(q).satisfied_by(ex) by {
+        entails_apply::<T>(ex, spec1, p);
+        entails_apply::<T>(ex, spec2, q);
+    };
 }
 
 pub proof fn true_leads_to_eventually_always_equality<T>(spec: TempPred<T>, p: TempPred<T>)
@@ -1011,6 +1622,9 @@ pub proof fn true_is_stable<T>()
 pub proof fn always_p_is_stable<T>(p: TempPred<T>)
     ensures valid(stable(always(p))),
 {
+    assert forall |ex| #[trigger] always(p).satisfied_by(ex) implies always(always(p)).satisfied_by(ex) by {
+        always_double::<T>(ex, p);
+    };
 }
 
 // A leads-to predicate is stable.
@@ -1029,6 +1643,22 @@ pub proof fn leads_to_is_stable<T>(p: TempPred<T>, q: TempPred<T>)
 pub proof fn tla_forall_a_p_leads_to_q_a_is_stable<T, A>(p: TempPred<T>, a_to_q: spec_fn(A) -> TempPred<T>)
     ensures valid(stable(tla_forall(|a: A| p.leads_to(a_to_q(a))))),
 {
+    let a_to_p_leads_to_q: spec_fn(A) -> TempPred<T> = |a: A| p.leads_to(a_to_q(a));
+    assert(tla_forall(a_to_p_leads_to_q) == tla_forall(|a: A| p.leads_to(a_to_q(a))));
+    let target = tla_forall(a_to_p_leads_to_q);
+    assert forall |ex| #[trigger] target.satisfied_by(ex) implies always(target).satisfied_by(ex) by {
+        tla_forall_unfold::<T, A>(ex, a_to_p_leads_to_q);
+        // forall a, a_to_p_leads_to_q(a).sat(ex) = forall a, p.leads_to(a_to_q(a)).sat(ex)
+        assert forall |i: nat| #[trigger] target.satisfied_by(ex.suffix(i)) by {
+            assert forall |a: A| #[trigger] a_to_p_leads_to_q(a).satisfied_by(ex.suffix(i)) by {
+                // a_to_p_leads_to_q(a) = p.leads_to(a_to_q(a))
+                assert(a_to_p_leads_to_q(a).satisfied_by(ex));
+                assert(p.leads_to(a_to_q(a)).satisfied_by(ex));
+                leads_to_is_stable::<T>(p, a_to_q(a));
+                stable_unfold::<T>(ex, p.leads_to(a_to_q(a)));
+            };
+        };
+    };
 }
 
 
@@ -1068,6 +1698,11 @@ pub proof fn stable_and_temp<T>(p: TempPred<T>, q: TempPred<T>)
         valid(stable(q)),
     ensures valid(stable(p.and(q))),
 {
+    assert forall |ex| #[trigger] p.and(q).satisfied_by(ex) implies always(p.and(q)).satisfied_by(ex) by {
+        stable_unfold::<T>(ex, p);
+        stable_unfold::<T>(ex, q);
+        assert forall |i: nat| #[trigger] p.and(q).satisfied_by(ex.suffix(i)) by {};
+    };
 }
 
 // p is stable if it preserves from s to s_prime
@@ -1199,6 +1834,23 @@ pub proof fn unpack_conditions_from_spec<T>(spec: TempPred<T>, c: TempPred<T>, p
         spec.and(c).entails(p.leads_to(q)),
     ensures spec.entails(p.and(c).leads_to(q)),
 {
+    assert forall |ex| #[trigger] spec.satisfied_by(ex) implies p.and(c).leads_to(q).satisfied_by(ex) by {
+        assert forall |i: nat| p.and(c).satisfied_by(#[trigger] ex.suffix(i)) implies eventually(q).satisfied_by(ex.suffix(i)) by {
+            // c holds at ex.suffix(i)
+            assert(c.satisfied_by(ex.suffix(i)));
+            // spec is stable so spec holds at all suffixes
+            assert(stable(spec).satisfied_by(ex));
+            stable_unfold::<T>(ex, spec);
+            assert(spec.satisfied_by(ex.suffix(i)));
+            // spec and c both hold at ex.suffix(i), so p.leads_to(q) holds there
+            entails_apply::<T>(ex.suffix(i), spec.and(c), p.leads_to(q));
+            // p holds at ex.suffix(i)
+            assert(p.satisfied_by(ex.suffix(i)));
+            leads_to_unfold::<T>(ex.suffix(i), p, q);
+            execution_equality::<T>(ex.suffix(i), ex.suffix(i).suffix(0));
+            implies_apply::<T>(ex.suffix(i), p, eventually(q));
+        };
+    };
 }
 
 // Pack the conditions from the right to the left side of |=
@@ -1210,6 +1862,15 @@ pub proof fn pack_conditions_to_spec<T>(spec: TempPred<T>, c: TempPred<T>, p: Te
     requires spec.entails(p.and(c).leads_to(q)),
     ensures spec.and(always(c)).entails(p.leads_to(q)),
 {
+    assert forall |ex| #[trigger] spec.and(always(c)).satisfied_by(ex) implies p.leads_to(q).satisfied_by(ex) by {
+        entails_apply::<T>(ex, spec, p.and(c).leads_to(q));
+        always_unfold::<T>(ex, c);
+        leads_to_unfold::<T>(ex, p.and(c), q);
+        assert forall |i: nat| p.satisfied_by(#[trigger] ex.suffix(i)) implies eventually(q).satisfied_by(ex.suffix(i)) by {
+            assert(c.satisfied_by(ex.suffix(i)));
+            implies_apply::<T>(ex.suffix(i), p.and(c), eventually(q));
+        };
+    };
 }
 
 // This lemma is used to make the predicate as concise as possible.
@@ -1223,6 +1884,11 @@ pub proof fn simplify_predicate<T>(p: TempPred<T>, q: TempPred<T>)
     requires p.entails(q),
     ensures p == p.and(q),
 {
+    assert forall |ex| #[trigger] p.satisfied_by(ex) implies p.and(q).satisfied_by(ex) by {
+        entails_apply::<T>(ex, p, q);
+    };
+    assert forall |ex| #[trigger] p.and(q).satisfied_by(ex) implies p.satisfied_by(ex) by {};
+    temp_pred_equality::<T>(p, p.and(q));
 }
 
 // Prove safety by induction.
@@ -1240,6 +1906,14 @@ pub proof fn init_invariant<T>(spec: TempPred<T>, init: StatePred<T>, next: Acti
         spec.entails(always(lift_action(next))),
     ensures spec.entails(always(lift_state(inv))),
 {
+    assert forall |ex| #[trigger] spec.satisfied_by(ex) implies always(lift_state(inv)).satisfied_by(ex) by {
+        entails_apply::<T>(ex, spec, lift_state(init));
+        entails_apply::<T>(ex, spec, always(lift_action(next)));
+        always_lift_action_unfold::<T>(ex, next);
+        assert forall |i: nat| #[trigger] lift_state(inv).satisfied_by(ex.suffix(i)) by {
+            init_invariant_rec::<T>(ex, init, next, inv, i);
+        };
+    };
 }
 
 // Strengthen next with inv.
@@ -1257,6 +1931,16 @@ pub proof fn strengthen_next<T>(spec: TempPred<T>, next: ActionPred<T>, inv: Sta
         lift_action(next).and(lift_state(inv)).entails(lift_action(next_and_inv)),
     ensures spec.entails(always(lift_action(next_and_inv))),
 {
+    assert forall |ex| #[trigger] spec.satisfied_by(ex) implies always(lift_action(next_and_inv)).satisfied_by(ex) by {
+        entails_apply::<T>(ex, spec, always(lift_action(next)));
+        entails_apply::<T>(ex, spec, always(lift_state(inv)));
+        always_unfold::<T>(ex, lift_action(next));
+        always_unfold::<T>(ex, lift_state(inv));
+        assert forall |i: nat| #[trigger] lift_action(next_and_inv).satisfied_by(ex.suffix(i)) by {
+            assert(lift_action(next).and(lift_state(inv)).satisfied_by(ex.suffix(i)));
+            entails_apply::<T>(ex.suffix(i), lift_action(next).and(lift_state(inv)), lift_action(next_and_inv));
+        };
+    };
 }
 
 // Get the initial leads_to.
@@ -1275,6 +1959,40 @@ pub proof fn wf1_variant_temp<T>(spec: TempPred<T>, next: TempPred<T>, forward: 
         spec.entails(always(p).leads_to(forward)),
     ensures spec.entails(p.leads_to(q)),
 {
+    assert forall |ex| #[trigger] spec.satisfied_by(ex) implies p.leads_to(q).satisfied_by(ex) by {
+        entails_apply::<T>(ex, spec, always(p.and(next).implies(later(p).or(later(q)))));
+        entails_apply::<T>(ex, spec, always(p.and(next).and(forward).implies(later(q))));
+        entails_apply::<T>(ex, spec, always(next));
+        entails_apply::<T>(ex, spec, always(p).leads_to(forward));
+        always_unfold::<T>(ex, p.and(next).implies(later(p).or(later(q))));
+        always_unfold::<T>(ex, p.and(next).and(forward).implies(later(q)));
+        always_unfold::<T>(ex, next);
+        always_p_or_eventually_q::<T>(ex, next, p, q);
+        always_unfold::<T>(ex, p.implies(always(p).or(eventually(q))));
+        assert forall |i: nat| p.satisfied_by(#[trigger] ex.suffix(i)) implies eventually(q).satisfied_by(ex.suffix(i)) by {
+            implies_apply::<T>(ex.suffix(i), p, always(p).or(eventually(q)));
+            if always(p).satisfied_by(ex.suffix(i)) {
+                leads_to_unfold::<T>(ex, always(p), forward);
+                implies_apply::<T>(ex.suffix(i), always(p), eventually(forward));
+                let j = eventually_choose_witness::<T>(ex.suffix(i), forward);
+                // At ex.suffix(i).suffix(j), forward holds and also p holds (from always(p))
+                // p.and(next).and(forward).implies(later(q)) at ex.suffix(i).suffix(j)
+                always_propagate_forwards::<T>(ex, p.and(next).and(forward).implies(later(q)), i);
+                always_propagate_forwards::<T>(ex.suffix(i), p.and(next).and(forward).implies(later(q)), j);
+                always_to_current::<T>(ex.suffix(i).suffix(j), p.and(next).and(forward).implies(later(q)));
+                always_propagate_forwards::<T>(ex, next, i);
+                always_propagate_forwards::<T>(ex.suffix(i), next, j);
+                always_to_current::<T>(ex.suffix(i).suffix(j), next);
+                always_propagate_forwards::<T>(ex.suffix(i), p, j);
+                always_to_current::<T>(ex.suffix(i).suffix(j), p);
+                implies_apply::<T>(ex.suffix(i).suffix(j), p.and(next).and(forward), later(q));
+                execution_equality::<T>(ex.suffix(i).suffix(j + 1), ex.suffix(i).suffix(j).suffix(1));
+                eventually_proved_by_witness::<T>(ex.suffix(i), q, j + 1);
+            } else {
+                // eventually(q) holds
+            }
+        };
+    };
 }
 
 // Get the initial leads_to with a stronger wf assumption than wf1_variant.
@@ -1321,6 +2039,10 @@ pub proof fn entails_trans<T>(p: TempPred<T>, q: TempPred<T>, r: TempPred<T>)
         q.entails(r),
     ensures p.entails(r),
 {
+    assert forall |ex| #[trigger] p.satisfied_by(ex) implies r.satisfied_by(ex) by {
+        entails_apply::<T>(ex, p, q);
+        entails_apply::<T>(ex, q, r);
+    };
 }
 
 // If p implies q for all executions, p will leads to q anyway.
@@ -1333,6 +2055,13 @@ pub proof fn entails_implies_leads_to<T>(spec: TempPred<T>, p: TempPred<T>, q: T
     requires p.entails(q),
     ensures spec.entails(p.leads_to(q)),
 {
+    assert forall |ex| #[trigger] spec.satisfied_by(ex) implies p.leads_to(q).satisfied_by(ex) by {
+        assert forall |i: nat| p.satisfied_by(#[trigger] ex.suffix(i)) implies eventually(q).satisfied_by(ex.suffix(i)) by {
+            entails_apply::<T>(ex.suffix(i), p, q);
+            execution_equality::<T>(ex.suffix(i), ex.suffix(i).suffix(0));
+            eventually_proved_by_witness::<T>(ex.suffix(i), q, 0);
+        };
+    };
 }
 
 pub proof fn entails_implies_eventually<T>(spec: TempPred<T>, p: TempPred<T>)
@@ -1363,6 +2092,12 @@ pub proof fn entails_preserved_by_always<T>(p: TempPred<T>, q: TempPred<T>)
     requires p.entails(q),
     ensures always(p).entails(always(q)),
 {
+    assert forall |ex| #[trigger] always(p).satisfied_by(ex) implies always(q).satisfied_by(ex) by {
+        always_unfold::<T>(ex, p);
+        assert forall |i: nat| #[trigger] q.satisfied_by(ex.suffix(i)) by {
+            entails_apply::<T>(ex.suffix(i), p, q);
+        };
+    };
 }
 
 // tla_exists(always(p(a))) if tla_exists(p(a)) and p(a) is preserved by next.
@@ -1405,6 +2140,8 @@ pub proof fn always_weaken<T>(spec: TempPred<T>, p: TempPred<T>, q: TempPred<T>)
         spec.entails(always(p)),
     ensures spec.entails(always(q)),
 {
+    entails_preserved_by_always::<T>(p, q);
+    entails_trans::<T>(spec, always(p), always(q));
 }
 
 // Introduce always to both sides of always implies.
@@ -1416,6 +2153,15 @@ pub proof fn always_implies_preserved_by_always<T>(spec: TempPred<T>, p: TempPre
     requires spec.entails(always(p.implies(q))),
     ensures spec.entails(always(always(p).implies(always(q)))),
 {
+    assert forall |ex| #[trigger] spec.satisfied_by(ex) implies always(always(p).implies(always(q))).satisfied_by(ex) by {
+        entails_apply::<T>(ex, spec, always(p.implies(q)));
+        assert forall |i: nat| always(p).implies(always(q)).satisfied_by(#[trigger] ex.suffix(i)) by {
+            if always(p).satisfied_by(ex.suffix(i)) {
+                always_propagate_forwards::<T>(ex, p.implies(q), i);
+                implies_apply_with_always::<T>(ex.suffix(i), p, q);
+            }
+        };
+    };
 }
 
 // Enhance the conclusion of leads to always using invariant.
@@ -1432,6 +2178,29 @@ pub proof fn leads_to_always_enhance<T>(spec: TempPred<T>, inv: TempPred<T>, p: 
         q1.and(inv).entails(q2),
     ensures spec.entails(p.leads_to(always(q2))),
 {
+    assert forall |ex| #[trigger] spec.satisfied_by(ex) implies p.leads_to(always(q2)).satisfied_by(ex) by {
+        entails_apply::<T>(ex, spec, always(inv));
+        entails_apply::<T>(ex, spec, p.leads_to(always(q1)));
+        leads_to_unfold::<T>(ex, p, always(q1));
+        assert forall |i: nat| p.satisfied_by(#[trigger] ex.suffix(i)) implies eventually(always(q2)).satisfied_by(ex.suffix(i)) by {
+            implies_apply::<T>(ex.suffix(i), p, eventually(always(q1)));
+            let j = eventually_choose_witness::<T>(ex.suffix(i), always(q1));
+            // always(q1) holds at ex.suffix(i).suffix(j)
+            // inv holds at all times via always(inv)
+            always_propagate_forwards::<T>(ex, inv, i + j);
+            execution_equality::<T>(ex.suffix(i + j), ex.suffix(i).suffix(j));
+            // So q1.and(inv) holds at every suffix of ex.suffix(i).suffix(j)
+            assert forall |k: nat| #[trigger] q2.satisfied_by(ex.suffix(i).suffix(j).suffix(k)) by {
+                always_propagate_forwards::<T>(ex.suffix(i).suffix(j), q1, k);
+                always_to_current::<T>(ex.suffix(i).suffix(j).suffix(k), q1);
+                always_propagate_forwards::<T>(ex, inv, i + j + k);
+                execution_equality::<T>(ex.suffix(i + j + k), ex.suffix(i).suffix(j).suffix(k));
+                always_to_current::<T>(ex.suffix(i).suffix(j).suffix(k), inv);
+                entails_apply::<T>(ex.suffix(i).suffix(j).suffix(k), q1.and(inv), q2);
+            };
+            eventually_proved_by_witness::<T>(ex.suffix(i), always(q2), j);
+        };
+    };
 }
 
 // Get eventually from leads_to.
@@ -1446,6 +2215,13 @@ pub proof fn leads_to_apply<T>(spec: TempPred<T>, p: TempPred<T>, q: TempPred<T>
         spec.entails(p.leads_to(q)),
     ensures spec.entails(eventually(q)),
 {
+    assert forall |ex| #[trigger] spec.satisfied_by(ex) implies eventually(q).satisfied_by(ex) by {
+        entails_apply::<T>(ex, spec, p);
+        entails_apply::<T>(ex, spec, p.leads_to(q));
+        leads_to_unfold::<T>(ex, p, q);
+        execution_equality::<T>(ex, ex.suffix(0));
+        implies_apply::<T>(ex, p, eventually(q));
+    };
 }
 
 // Connect two leads_to by transitivity.
@@ -1460,6 +2236,21 @@ pub proof fn leads_to_trans<T>(spec: TempPred<T>, p: TempPred<T>, q: TempPred<T>
         spec.entails(q.leads_to(r)),
     ensures spec.entails(p.leads_to(r)),
 {
+    assert forall |ex| #[trigger] spec.satisfied_by(ex) implies p.leads_to(r).satisfied_by(ex) by {
+        entails_apply::<T>(ex, spec, p.leads_to(q));
+        entails_apply::<T>(ex, spec, q.leads_to(r));
+        leads_to_unfold::<T>(ex, p, q);
+        leads_to_unfold::<T>(ex, q, r);
+        assert forall |i: nat| p.satisfied_by(#[trigger] ex.suffix(i)) implies eventually(r).satisfied_by(ex.suffix(i)) by {
+            implies_apply::<T>(ex.suffix(i), p, eventually(q));
+            let j = eventually_choose_witness::<T>(ex.suffix(i), q);
+            execution_equality::<T>(ex.suffix(i + j), ex.suffix(i).suffix(j));
+            implies_apply::<T>(ex.suffix(i).suffix(j), q, eventually(r));
+            let k = eventually_choose_witness::<T>(ex.suffix(i).suffix(j), r);
+            execution_equality::<T>(ex.suffix(i).suffix(j + k), ex.suffix(i).suffix(j).suffix(k));
+            eventually_proved_by_witness::<T>(ex.suffix(i), r, j + k);
+        };
+    };
 }
 
 #[macro_export]
@@ -1497,6 +2288,22 @@ pub proof fn leads_to_weaken<T>(spec: TempPred<T>, p1: TempPred<T>, q1: TempPred
         spec.entails(p1.leads_to(q1)),
     ensures spec.entails(p2.leads_to(q2)),
 {
+    assert forall |ex| #[trigger] spec.satisfied_by(ex) implies p2.leads_to(q2).satisfied_by(ex) by {
+        entails_apply::<T>(ex, spec, always(p2.implies(p1)));
+        entails_apply::<T>(ex, spec, always(q1.implies(q2)));
+        entails_apply::<T>(ex, spec, p1.leads_to(q1));
+        leads_to_unfold::<T>(ex, p1, q1);
+        always_unfold::<T>(ex, p2.implies(p1));
+        always_unfold::<T>(ex, q1.implies(q2));
+        assert forall |i: nat| p2.satisfied_by(#[trigger] ex.suffix(i)) implies eventually(q2).satisfied_by(ex.suffix(i)) by {
+            implies_apply::<T>(ex.suffix(i), p2, p1);
+            implies_apply::<T>(ex.suffix(i), p1, eventually(q1));
+            let j = eventually_choose_witness::<T>(ex.suffix(i), q1);
+            execution_equality::<T>(ex.suffix(i + j), ex.suffix(i).suffix(j));
+            implies_apply::<T>(ex.suffix(i).suffix(j), q1, q2);
+            eventually_proved_by_witness::<T>(ex.suffix(i), q2, j);
+        };
+    };
 }
 
 // Weaken leads_to by entails
@@ -1555,6 +2362,19 @@ pub proof fn or_leads_to_combine<T>(spec: TempPred<T>, p: TempPred<T>, q: TempPr
         spec.entails(q.leads_to(r)),
     ensures spec.entails(p.or(q).leads_to(r)),
 {
+    assert forall |ex| #[trigger] spec.satisfied_by(ex) implies p.or(q).leads_to(r).satisfied_by(ex) by {
+        entails_apply::<T>(ex, spec, p.leads_to(r));
+        entails_apply::<T>(ex, spec, q.leads_to(r));
+        leads_to_unfold::<T>(ex, p, r);
+        leads_to_unfold::<T>(ex, q, r);
+        assert forall |i: nat| p.or(q).satisfied_by(#[trigger] ex.suffix(i)) implies eventually(r).satisfied_by(ex.suffix(i)) by {
+            if p.satisfied_by(ex.suffix(i)) {
+                implies_apply::<T>(ex.suffix(i), p, eventually(r));
+            } else {
+                implies_apply::<T>(ex.suffix(i), q, eventually(r));
+            }
+        };
+    };
 }
 
 // Combine the premises of all the leads_to using or.
@@ -1673,6 +2493,16 @@ pub proof fn leads_to_always_tla_forall<T, A>(spec: TempPred<T>, p: TempPred<T>,
         forall |a: A| #[trigger] domain.contains(a),
     ensures spec.entails(p.leads_to(always(tla_forall(a_to_p)))),
 {
+    assert forall |ex| #[trigger] spec.satisfied_by(ex) implies p.leads_to(always(tla_forall(a_to_p))).satisfied_by(ex) by {
+        assert forall |i: nat| p.satisfied_by(#[trigger] ex.suffix(i)) implies eventually(always(tla_forall(a_to_p))).satisfied_by(ex.suffix(i)) by {
+            assert forall |a: A| eventually(always(#[trigger] a_to_p(a))).satisfied_by(ex.suffix(i)) by {
+                entails_apply::<T>(ex, spec, p.leads_to(always(a_to_p(a))));
+                leads_to_unfold::<T>(ex, p, always(a_to_p(a)));
+                implies_apply::<T>(ex.suffix(i), p, eventually(always(a_to_p(a))));
+            };
+            eventually_always_tla_forall_apply::<T, A>(ex.suffix(i), a_to_p, domain);
+        };
+    };
 }
 
 // free p from leads_to_always_tla_forall, dual of eventually_always_tla_forall_unfold
@@ -2008,6 +2838,38 @@ pub proof fn leads_to_always_combine<T>(spec: TempPred<T>, p: TempPred<T>, q: Te
         spec.entails(p.leads_to(always(q.and(r)))),
         spec.entails(p.leads_to(always(q).and(always(r)))),
 {
+    assert forall |ex| #[trigger] spec.satisfied_by(ex) implies p.leads_to(always(q).and(always(r))).satisfied_by(ex) by {
+        entails_apply::<T>(ex, spec, p.leads_to(always(q)));
+        entails_apply::<T>(ex, spec, p.leads_to(always(r)));
+        leads_to_unfold::<T>(ex, p, always(q));
+        leads_to_unfold::<T>(ex, p, always(r));
+        assert forall |i: nat| p.satisfied_by(#[trigger] ex.suffix(i)) implies eventually(always(q).and(always(r))).satisfied_by(ex.suffix(i)) by {
+            implies_apply::<T>(ex.suffix(i), p, eventually(always(q)));
+            implies_apply::<T>(ex.suffix(i), p, eventually(always(r)));
+            let witness_q = eventually_choose_witness::<T>(ex.suffix(i), always(q));
+            let witness_r = eventually_choose_witness::<T>(ex.suffix(i), always(r));
+            if witness_q > witness_r {
+                execution_equality::<T>(ex.suffix(i).suffix(witness_q), ex.suffix(i).suffix(witness_r).suffix((witness_q - witness_r) as nat));
+                always_propagate_forwards::<T>(ex.suffix(i).suffix(witness_r), r, (witness_q - witness_r) as nat);
+                eventually_proved_by_witness::<T>(ex.suffix(i), always(q).and(always(r)), witness_q);
+            } else {
+                execution_equality::<T>(ex.suffix(i).suffix(witness_r), ex.suffix(i).suffix(witness_q).suffix((witness_r - witness_q) as nat));
+                always_propagate_forwards::<T>(ex.suffix(i).suffix(witness_q), q, (witness_r - witness_q) as nat);
+                eventually_proved_by_witness::<T>(ex.suffix(i), always(q).and(always(r)), witness_r);
+            }
+        };
+    };
+    assert forall |ex| #[trigger] spec.satisfied_by(ex) implies p.leads_to(always(q.and(r))).satisfied_by(ex) by {
+        entails_apply::<T>(ex, spec, p.leads_to(always(q).and(always(r))));
+        leads_to_unfold::<T>(ex, p, always(q).and(always(r)));
+        always_and_equality::<T>(q, r);
+        assert forall |i: nat| p.satisfied_by(#[trigger] ex.suffix(i)) implies eventually(always(q.and(r))).satisfied_by(ex.suffix(i)) by {
+            implies_apply::<T>(ex.suffix(i), p, eventually(always(q).and(always(r))));
+            let j = eventually_choose_witness::<T>(ex.suffix(i), always(q).and(always(r)));
+            assert(always(q.and(r)).satisfied_by(ex.suffix(i).suffix(j)));
+            eventually_proved_by_witness::<T>(ex.suffix(i), always(q.and(r)), j);
+        };
+    };
 }
 
 // Combine the conclusions of two leads_to if the conclusions are stable.
@@ -2149,6 +3011,38 @@ pub proof fn leads_to_stable<T>(spec: TempPred<T>, next: TempPred<T>, p: TempPre
         spec.entails(p.leads_to(q)),
     ensures spec.entails(p.leads_to(always(q))),
 {
+    assert forall |ex| #[trigger] spec.satisfied_by(ex) implies p.leads_to(always(q)).satisfied_by(ex) by {
+        entails_apply::<T>(ex, spec, always(q.and(next).implies(later(q))));
+        entails_apply::<T>(ex, spec, always(next));
+        entails_apply::<T>(ex, spec, p.leads_to(q));
+        leads_to_unfold::<T>(ex, p, q);
+        always_unfold::<T>(ex, q.and(next).implies(later(q)));
+        always_unfold::<T>(ex, next);
+        assert forall |i: nat| p.satisfied_by(#[trigger] ex.suffix(i)) implies eventually(always(q)).satisfied_by(ex.suffix(i)) by {
+            implies_apply::<T>(ex.suffix(i), p, eventually(q));
+            let j = eventually_choose_witness::<T>(ex.suffix(i), q);
+            // q holds at ex.suffix(i).suffix(j), show it's preserved by next
+            assert forall |k: nat| next.satisfied_by(#[trigger] ex.suffix(i).suffix(j).suffix(k)) by {
+                execution_equality::<T>(ex.suffix(i + j + k), ex.suffix(i).suffix(j).suffix(k));
+            };
+            assert forall |k: nat| q.satisfied_by(#[trigger] ex.suffix(i).suffix(j).suffix(k)) && next.satisfied_by(ex.suffix(i).suffix(j).suffix(k))
+                ==> q.satisfied_by(ex.suffix(i).suffix(j).suffix(k + 1)) by {
+                execution_equality::<T>(ex.suffix(i + j + k), ex.suffix(i).suffix(j).suffix(k));
+                execution_equality::<T>(ex.suffix(i).suffix(j).suffix(k).suffix(1), ex.suffix(i).suffix(j).suffix(k + 1));
+                // q.and(next).implies(later(q)) holds at ex.suffix(i+j+k) from always_unfold
+                // q.and(next).sat at ex.suffix(i+j+k) = ex.suffix(i).suffix(j).suffix(k) from antecedent
+                assert(q.and(next).implies(later(q)).satisfied_by(ex.suffix(i).suffix(j).suffix(k)));
+                // q.and(next).sat at ex.suffix(i).suffix(j).suffix(k) from antecedent (q.sat && next.sat)
+                // later(q).sat = q.sat(ex.suffix(i).suffix(j).suffix(k).suffix(1))
+                //              = q.sat(ex.suffix(i).suffix(j).suffix(k+1))
+            };
+            // q holds at all suffixes of ex.suffix(i).suffix(j)
+            assert forall |k: nat| #[trigger] q.satisfied_by(ex.suffix(i).suffix(j).suffix(k)) by {
+                next_preserves_inv_rec::<T>(ex.suffix(i).suffix(j), next, q, k);
+            };
+            eventually_proved_by_witness::<T>(ex.suffix(i), always(q), j);
+        };
+    };
 }
 
 // Prove p leads_to always q by showing that q is preserved.
@@ -2196,6 +3090,21 @@ pub proof fn leads_to_framed_by_or<T>(spec: TempPred<T>, p: TempPred<T>, q: Temp
     requires spec.entails(p.leads_to(q)),
     ensures spec.entails(p.or(r).leads_to(q.or(r))),
 {
+    assert forall |ex| #[trigger] spec.satisfied_by(ex) implies p.or(r).leads_to(q.or(r)).satisfied_by(ex) by {
+        entails_apply::<T>(ex, spec, p.leads_to(q));
+        leads_to_unfold::<T>(ex, p, q);
+        assert forall |i: nat| p.or(r).satisfied_by(#[trigger] ex.suffix(i)) implies eventually(q.or(r)).satisfied_by(ex.suffix(i)) by {
+            if p.satisfied_by(ex.suffix(i)) {
+                implies_apply::<T>(ex.suffix(i), p, eventually(q));
+                let j = eventually_choose_witness::<T>(ex.suffix(i), q);
+                eventually_proved_by_witness::<T>(ex.suffix(i), q.or(r), j);
+            } else {
+                // r holds, witness is 0
+                execution_equality::<T>(ex.suffix(i), ex.suffix(i).suffix(0));
+                eventually_proved_by_witness::<T>(ex.suffix(i), q.or(r), 0);
+            }
+        };
+    };
 }
 
 // Combine two leads-to with a shortcut.
@@ -2210,6 +3119,27 @@ pub proof fn leads_to_shortcut_temp<T>(spec: TempPred<T>, p: TempPred<T>, q: Tem
         spec.entails(q.leads_to(r.or(s))),
     ensures spec.entails(p.leads_to(r.or(s))),
 {
+    // Direct proof: p ~> q.or(s) ~> r.or(s) via transitivity through cases
+    assert forall |ex| #[trigger] spec.satisfied_by(ex) implies p.leads_to(r.or(s)).satisfied_by(ex) by {
+        entails_apply::<T>(ex, spec, p.leads_to(q.or(s)));
+        entails_apply::<T>(ex, spec, q.leads_to(r.or(s)));
+        leads_to_unfold::<T>(ex, p, q.or(s));
+        leads_to_unfold::<T>(ex, q, r.or(s));
+        assert forall |i: nat| p.satisfied_by(#[trigger] ex.suffix(i)) implies eventually(r.or(s)).satisfied_by(ex.suffix(i)) by {
+            implies_apply::<T>(ex.suffix(i), p, eventually(q.or(s)));
+            let j = eventually_choose_witness::<T>(ex.suffix(i), q.or(s));
+            if q.satisfied_by(ex.suffix(i).suffix(j)) {
+                execution_equality::<T>(ex.suffix(i + j), ex.suffix(i).suffix(j));
+                implies_apply::<T>(ex.suffix(i).suffix(j), q, eventually(r.or(s)));
+                let k = eventually_choose_witness::<T>(ex.suffix(i).suffix(j), r.or(s));
+                execution_equality::<T>(ex.suffix(i).suffix(j + k), ex.suffix(i).suffix(j).suffix(k));
+                eventually_proved_by_witness::<T>(ex.suffix(i), r.or(s), j + k);
+            } else {
+                // s holds
+                eventually_proved_by_witness::<T>(ex.suffix(i), r.or(s), j);
+            }
+        };
+    };
 }
 
 // usage: leads_to_greater_until!(spec, p, p_n, max)
@@ -2290,6 +3220,9 @@ pub proof fn leads_to_rank_step_one<T>(spec: TempPred<T>, p: spec_fn(nat) -> Tem
     ensures
         forall |n: nat| #[trigger] spec.entails(p(n).leads_to(p(0))),
 {
+    assert forall |n: nat| #[trigger] spec.entails(p(n).leads_to(p(0))) by {
+        leads_to_rank_step_one_help::<T>(spec, p, n);
+    };
 }
 
 proof fn leads_to_rank_step_one_help<T>(spec: TempPred<T>, p: spec_fn(nat) -> TempPred<T>, n: nat)
@@ -2299,6 +3232,12 @@ proof fn leads_to_rank_step_one_help<T>(spec: TempPred<T>, p: spec_fn(nat) -> Te
         spec.entails(p(n).leads_to(p(0))),
     decreases n,
 {
+    if n == 0 {
+        leads_to_self_temp::<T>(p(0));
+    } else {
+        leads_to_rank_step_one_help::<T>(spec, p, (n - 1) as nat);
+        leads_to_trans::<T>(spec, p(n), p((n - 1) as nat), p(0));
+    }
 }
 
 // usize version of the proof rule leads_to_rank_step_one.
@@ -2308,6 +3247,9 @@ pub proof fn leads_to_rank_step_one_usize<T>(spec: TempPred<T>, p: spec_fn(usize
     ensures
         forall |n: usize| #[trigger] spec.entails(p(n).leads_to(p(0))),
 {
+    assert forall |n: usize| #[trigger] spec.entails(p(n).leads_to(p(0))) by {
+        leads_to_rank_step_one_usize_help::<T>(spec, p, n);
+    };
 }
 
 proof fn leads_to_rank_step_one_usize_help<T>(spec: TempPred<T>, p: spec_fn(usize) -> TempPred<T>, n: usize)
@@ -2317,6 +3259,12 @@ proof fn leads_to_rank_step_one_usize_help<T>(spec: TempPred<T>, p: spec_fn(usiz
         spec.entails(p(n).leads_to(p(0))),
     decreases n,
 {
+    if n == 0 {
+        leads_to_self_temp::<T>(p(0));
+    } else {
+        leads_to_rank_step_one_usize_help::<T>(spec, p, (n - 1) as usize);
+        leads_to_trans::<T>(spec, p(n), p((n - 1) as usize), p(0));
+    }
 }
 
 // Prove monotinicity holds
@@ -2389,6 +3337,17 @@ pub proof fn vacuous_leads_to<T>(spec: TempPred<T>, p: TempPred<T>, q: TempPred<
     ensures
         spec.entails(p.leads_to(q)),
 {
+    assert forall |ex| #[trigger] spec.satisfied_by(ex) implies p.leads_to(q).satisfied_by(ex) by {
+        entails_apply::<T>(ex, spec, always(r));
+        always_unfold::<T>(ex, r);
+        assert forall |i: nat| p.satisfied_by(#[trigger] ex.suffix(i)) implies eventually(q).satisfied_by(ex.suffix(i)) by {
+            assert(r.satisfied_by(ex.suffix(i)));
+            assert(p.and(r).satisfied_by(ex.suffix(i)));
+            // p.and(r) == false_pred implies false_pred satisfied, contradiction
+            assert(false_pred::<T>().satisfied_by(ex.suffix(i)));
+            assert(false);
+        };
+    };
 }
 
 // Proving false implies any vacuously.
@@ -2453,6 +3412,16 @@ pub proof fn leads_to_by_borrowing_inv<T>(spec: TempPred<T>, p: TempPred<T>, q: 
     ensures
         spec.entails(p.leads_to(q)),
 {
+    assert forall |ex| #[trigger] spec.satisfied_by(ex) implies p.leads_to(q).satisfied_by(ex) by {
+        entails_apply::<T>(ex, spec, p.and(inv).leads_to(q));
+        entails_apply::<T>(ex, spec, always(inv));
+        leads_to_unfold::<T>(ex, p.and(inv), q);
+        always_unfold::<T>(ex, inv);
+        assert forall |i: nat| p.satisfied_by(#[trigger] ex.suffix(i)) implies eventually(q).satisfied_by(ex.suffix(i)) by {
+            assert(inv.satisfied_by(ex.suffix(i)));
+            implies_apply::<T>(ex.suffix(i), p.and(inv), eventually(q));
+        };
+    };
 }
 
 // Derive p(n) ~> q(m) for some m between n and max using an ESR assumption []p(k) ~> q(k) and monotonicity
