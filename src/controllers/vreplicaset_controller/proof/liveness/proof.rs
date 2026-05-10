@@ -31,14 +31,6 @@ pub proof fn eventually_stable_reconciliation_holds(spec: TempPred<ClusterState>
     ensures
         spec.entails(vrs_eventually_stable_reconciliation()),
 {
-    assert forall |vrs: VReplicaSetView| #[trigger] spec.entails(vrs_eventually_stable_reconciliation_per_cr(vrs)) by {
-        eventually_stable_reconciliation_holds_per_cr(spec, vrs, cluster, controller_id);
-    };
-    spec_entails_tla_forall(spec, |vrs: VReplicaSetView| vrs_eventually_stable_reconciliation_per_cr(vrs));
-    temp_pred_equality(
-        tla_forall(|vrs| vrs_eventually_stable_reconciliation_per_cr(vrs)),
-        vrs_eventually_stable_reconciliation()
-    );
 }
 
 pub proof fn eventually_stable_reconciliation_holds_per_cr(spec: TempPred<ClusterState>, vrs: VReplicaSetView, cluster: Cluster, controller_id: int)
@@ -56,49 +48,6 @@ pub proof fn eventually_stable_reconciliation_holds_per_cr(spec: TempPred<Cluste
     ensures
         spec.entails(vrs_eventually_stable_reconciliation_per_cr(vrs)),
 {
-    // There are two specs we wish to deal with: one, `spec`, has `cluster.init()` true,
-    // while the other spec, `stable_spec`, has it false.
-    let stable_spec = stable_spec(cluster, controller_id);
-    assumption_and_invariants_of_all_phases_is_stable(vrs, cluster, controller_id);
-    stable_spec_and_assumption_and_invariants_of_all_phases_is_stable(vrs, cluster, controller_id);
-    
-    vrs_rely_condition_equivalent_to_lifted_vrs_rely_condition(
-        stable_spec, cluster, controller_id
-    );
-    lemma_true_leads_to_always_current_state_matches(stable_spec, vrs, cluster, controller_id);
-    reveal_with_fuel(spec_before_phase_n, 7);
-
-    spec_before_phase_n_entails_true_leads_to_current_state_matches(6, stable_spec, vrs, cluster, controller_id);
-    spec_before_phase_n_entails_true_leads_to_current_state_matches(5, stable_spec, vrs, cluster, controller_id);
-    spec_before_phase_n_entails_true_leads_to_current_state_matches(4, stable_spec, vrs, cluster, controller_id);
-    spec_before_phase_n_entails_true_leads_to_current_state_matches(3, stable_spec, vrs, cluster, controller_id);
-    spec_before_phase_n_entails_true_leads_to_current_state_matches(2, stable_spec, vrs, cluster, controller_id);
-    spec_before_phase_n_entails_true_leads_to_current_state_matches(1, stable_spec, vrs, cluster, controller_id);
-
-    let assumption = always(lift_state(desired_state_is(vrs)));
-    temp_pred_equality(
-        stable_spec.and(spec_before_phase_n(1, vrs, cluster, controller_id)),
-        stable_spec.and(invariants(vrs, cluster, controller_id))
-            .and(assumption)
-    );
-    unpack_conditions_from_spec(stable_spec.and(invariants(vrs, cluster, controller_id)), assumption, true_pred(), always(lift_state(current_state_matches(vrs))));
-    temp_pred_equality(true_pred().and(assumption), assumption);
-
-    // Annoying non-automatic unpacking of the spec for one precondition.
-    entails_trans(
-        spec,
-        next_with_wf(cluster, controller_id),
-        always(lift_action(cluster.next()))
-    );
-    spec_entails_all_invariants(spec, vrs, cluster, controller_id);
-    simplify_predicate(spec, derived_invariants_since_beginning(vrs, cluster, controller_id));
-
-    spec_and_invariants_entails_stable_spec_and_invariants(spec, vrs, cluster, controller_id);
-    entails_trans(
-        spec.and(derived_invariants_since_beginning(vrs, cluster, controller_id)), 
-        stable_spec.and(invariants(vrs, cluster, controller_id)),
-        always(lift_state(desired_state_is(vrs))).leads_to(always(lift_state(current_state_matches(vrs))))
-    );
 }
 
 proof fn spec_before_phase_n_entails_true_leads_to_current_state_matches(i: nat, spec: TempPred<ClusterState>, vrs: VReplicaSetView, cluster: Cluster, controller_id: int)
@@ -112,19 +61,6 @@ proof fn spec_before_phase_n_entails_true_leads_to_current_state_matches(i: nat,
             ==> spec.entails(always(lift_state(#[trigger] vrs_rely(other_id)))),
     ensures spec.and(spec_before_phase_n(i, vrs, cluster, controller_id)).entails(true_pred().leads_to(always(lift_state(current_state_matches(vrs))))),
 {
-    reveal_with_fuel(spec_before_phase_n, 7);
-    temp_pred_equality(
-        spec.and(spec_before_phase_n(i + 1, vrs, cluster, controller_id)),
-        spec.and(spec_before_phase_n(i, vrs, cluster, controller_id))
-            .and(invariants_since_phase_n(i, vrs, cluster, controller_id))
-    );
-    spec_of_previous_phases_entails_eventually_new_invariants(spec, vrs, cluster, controller_id, i);
-    unpack_conditions_from_spec(spec.and(spec_before_phase_n(i, vrs, cluster, controller_id)), invariants_since_phase_n(i, vrs, cluster, controller_id), true_pred(), always(lift_state(current_state_matches(vrs))));
-    temp_pred_equality(
-        true_pred().and(invariants_since_phase_n(i, vrs, cluster, controller_id)),
-        invariants_since_phase_n(i, vrs, cluster, controller_id)
-    );
-    leads_to_trans(spec.and(spec_before_phase_n(i, vrs, cluster, controller_id)), true_pred(), invariants_since_phase_n(i, vrs, cluster, controller_id), always(lift_state(current_state_matches(vrs))));
 }
 
 proof fn lemma_true_leads_to_always_current_state_matches(provided_spec: TempPred<ClusterState>, vrs: VReplicaSetView, cluster: Cluster, controller_id: int) 
@@ -259,42 +195,6 @@ proof fn lemma_from_reconcile_idle_to_scheduled(spec: TempPred<ClusterState>, vr
             &&& s.scheduled_reconciles(controller_id).contains_key(vrs.object_ref())
         }))),
 {
-    let pre = |s: ClusterState| {
-        &&& !s.ongoing_reconciles(controller_id).contains_key(vrs.object_ref())
-        &&& !s.scheduled_reconciles(controller_id).contains_key(vrs.object_ref())
-    };
-    let post = |s: ClusterState| {
-        &&& !s.ongoing_reconciles(controller_id).contains_key(vrs.object_ref())
-        &&& s.scheduled_reconciles(controller_id).contains_key(vrs.object_ref())
-    };
-    let input = vrs.object_ref();
-    let stronger_pre = |s| {
-        &&& pre(s)
-        &&& desired_state_is(vrs)(s)
-    };
-    let stronger_next = |s, s_prime| {
-        &&& cluster.next()(s, s_prime)
-        &&& desired_state_is(vrs)(s_prime)
-    };
-    always_to_always_later(spec, lift_state(desired_state_is(vrs)));
-    combine_spec_entails_always_n!(
-        spec, lift_action(stronger_next),
-        lift_action(cluster.next()),
-        later(lift_state(desired_state_is(vrs)))
-    );
-    cluster.lemma_pre_leads_to_post_by_schedule_controller_reconcile(
-        spec,
-        controller_id,
-        input,
-        stronger_next,
-        stronger_pre,
-        post
-    );
-    temp_pred_equality(lift_state(pre).and(lift_state(desired_state_is(vrs))), lift_state(stronger_pre));
-    leads_to_by_borrowing_inv(spec, lift_state(pre), lift_state(post), lift_state(desired_state_is(vrs)));
-    entails_implies_leads_to(spec, lift_state(post), lift_state(post));
-    or_leads_to_combine(spec, lift_state(pre), lift_state(post), lift_state(post));
-    temp_pred_equality(lift_state(pre).or(lift_state(post)), lift_state(|s: ClusterState| {!s.ongoing_reconciles(controller_id).contains_key(vrs.object_ref())}));
 }
 
 proof fn lemma_from_scheduled_to_init_step(spec: TempPred<ClusterState>, vrs: VReplicaSetView, cluster: Cluster, controller_id: int)
@@ -319,50 +219,6 @@ proof fn lemma_from_scheduled_to_init_step(spec: TempPred<ClusterState>, vrs: VR
             no_pending_req_at_vrs_step_with_vrs(vrs, controller_id, VReplicaSetRecStepView::Init)
         ))),
 {
-    let pre = |s: ClusterState| {
-        &&& !s.ongoing_reconciles(controller_id).contains_key(vrs.object_ref())
-        &&& s.scheduled_reconciles(controller_id).contains_key(vrs.object_ref())
-    };
-    let post = no_pending_req_at_vrs_step_with_vrs(vrs, controller_id, VReplicaSetRecStepView::Init);
-    let input = (None, Some(vrs.object_ref()));
-    let stronger_next = |s, s_prime| {
-        &&& cluster.next()(s, s_prime) 
-        &&& Cluster::crash_disabled(controller_id)(s) 
-        &&& Cluster::each_scheduled_object_has_consistent_key_and_valid_metadata(controller_id)(s) 
-        &&& helper_invariants::vrs_in_schedule_has_spec_and_uid_as(controller_id, vrs)(s) 
-        &&& Cluster::cr_states_are_unmarshallable::<VReplicaSetReconcileState, VReplicaSetView>(controller_id)(s)
-        &&& desired_state_is(vrs)(s_prime)
-        &&& helper_invariants::vrs_in_ongoing_reconciles_has_only_one_owner_ref_and_no_deletion_timestamp(vrs, controller_id)(s_prime)
-    };
-    assert forall |s, s_prime| pre(s) && #[trigger] stronger_next(s, s_prime) implies pre(s_prime) || post(s_prime) by {
-        if s_prime.ongoing_reconciles(controller_id).contains_key(vrs.object_ref()) { // RunScheduledReconcile
-            VReplicaSetView::marshal_preserves_integrity();
-            VReplicaSetReconcileState::marshal_preserves_integrity();
-        } else {
-            assert(pre(s_prime));
-        }
-    }
-    always_to_always_later(spec, lift_state(helper_invariants::vrs_in_ongoing_reconciles_has_only_one_owner_ref_and_no_deletion_timestamp(vrs, controller_id)));
-    always_to_always_later(spec, lift_state(desired_state_is(vrs)));
-    combine_spec_entails_always_n!(
-        spec, lift_action(stronger_next),
-        lift_action(cluster.next()),
-        lift_state(Cluster::crash_disabled(controller_id)),
-        lift_state(Cluster::each_scheduled_object_has_consistent_key_and_valid_metadata(controller_id)),
-        lift_state(helper_invariants::vrs_in_schedule_has_spec_and_uid_as(controller_id, vrs)),
-        lift_state(Cluster::cr_states_are_unmarshallable::<VReplicaSetReconcileState, VReplicaSetView>(controller_id)),
-        later(lift_state(desired_state_is(vrs))),
-        later(lift_state(helper_invariants::vrs_in_ongoing_reconciles_has_only_one_owner_ref_and_no_deletion_timestamp(vrs, controller_id)))
-    );
-    cluster.lemma_pre_leads_to_post_by_controller(
-        spec,
-        controller_id,
-        input,
-        stronger_next,
-        ControllerStep::RunScheduledReconcile,
-        pre,
-        post
-    );
 }
 
 }
