@@ -3,7 +3,7 @@ use crate::kubernetes_api_objects::error::UnmarshalError;
 use crate::kubernetes_api_objects::exec::{api_resource::ApiResource, prelude::*};
 use crate::kubernetes_api_objects::spec::prelude::*;
 use crate::kubernetes_cluster::spec::{
-    api_server::state_machine as model, api_server::types as model_types,
+    api_server::state_machine as model, api_server::types as model_types, cluster::Cluster,
 };
 use crate::vstd_ext::string_view::StringView;
 use vstd::prelude::*;
@@ -31,6 +31,13 @@ impl KubeObjectRef {
 }
 
 verus! {
+
+pub open spec fn installed_types<K: CustomResourceView>() -> model_types::InstalledTypes {
+    match K::kind() {
+        Kind::CustomResourceKind(string) => Map::empty().insert(string, Cluster::installed_type::<K>()),
+        _ => Map::empty(),
+    }
+}
 
 pub struct KubeObjectRef {
     pub kind: KindExec,
@@ -194,56 +201,56 @@ impl DynamicObject {
 
     #[verifier(external_body)]
     pub fn set_name(&mut self, name: String)
-        ensures self@ == old(self)@.with_name(name@),
+        ensures final(self)@ == old(self)@.with_name(name@),
     {
         self.as_kube_mut_ref().metadata.name = Some(name);
     }
 
     #[verifier(external_body)]
     pub fn set_namespace(&mut self, namespace: String)
-        ensures self@ == old(self)@.with_namespace(namespace@),
+        ensures final(self)@ == old(self)@.with_namespace(namespace@),
     {
         self.as_kube_mut_ref().metadata.namespace = Some(namespace);
     }
 
     #[verifier(external_body)]
     pub fn set_resource_version(&mut self, resource_version: i64)
-        ensures self@ == old(self)@.with_resource_version(resource_version as int),
+        ensures final(self)@ == old(self)@.with_resource_version(resource_version as int),
     {
         self.as_kube_mut_ref().metadata.resource_version = Some(resource_version.to_string());
     }
 
     #[verifier(external_body)]
     pub fn set_resource_version_from(&mut self, other: &DynamicObject)
-        ensures self@ == old(self)@.overwrite_resource_version(other@.metadata.resource_version),
+        ensures final(self)@ == old(self)@.overwrite_resource_version(other@.metadata.resource_version),
     {
         self.as_kube_mut_ref().metadata.resource_version = other.as_kube_ref().metadata.resource_version.clone();
     }
 
     #[verifier(external_body)]
     pub fn set_uid(&mut self, uid: i64)
-        ensures self@ == old(self)@.with_uid(uid as int),
+        ensures final(self)@ == old(self)@.with_uid(uid as int),
     {
         self.as_kube_mut_ref().metadata.uid = Some(uid.to_string());
     }
 
     #[verifier(external_body)]
     pub fn set_uid_from(&mut self, other: &DynamicObject)
-        ensures self@ == old(self)@.overwrite_uid(other@.metadata.uid),
+        ensures final(self)@ == old(self)@.overwrite_uid(other@.metadata.uid),
     {
         self.as_kube_mut_ref().metadata.uid = other.as_kube_ref().metadata.uid.clone();
     }
 
     #[verifier(external_body)]
     pub fn unset_deletion_timestamp(&mut self)
-        ensures self@ == old(self)@.without_deletion_timestamp(),
+        ensures final(self)@ == old(self)@.without_deletion_timestamp(),
     {
         self.as_kube_mut_ref().metadata.deletion_timestamp = None;
     }
 
     #[verifier(external_body)]
     pub fn set_deletion_timestamp_from(&mut self, other: &DynamicObject)
-        ensures self@ == old(self)@.overwrite_deletion_stamp(other@.metadata.deletion_timestamp),
+        ensures final(self)@ == old(self)@.overwrite_deletion_stamp(other@.metadata.deletion_timestamp),
     {
         self.as_kube_mut_ref().metadata.deletion_timestamp = other.as_kube_ref().metadata.deletion_timestamp.clone();
     }
@@ -255,7 +262,7 @@ impl DynamicObject {
     // However, this function is actually closer to Kubernetes' real behavior.
     #[verifier(external_body)]
     pub fn set_current_deletion_timestamp(&mut self)
-        ensures self@ == old(self)@.with_deletion_timestamp(model::deletion_timestamp()),
+        ensures final(self)@ == old(self)@.with_deletion_timestamp(model::deletion_timestamp()),
     {
         self.as_kube_mut_ref().metadata.deletion_timestamp = Some(deps_hack::k8s_openapi::apimachinery::pkg::apis::meta::v1::Time(deps_hack::chrono::Utc::now()));
     }
@@ -269,7 +276,7 @@ impl DynamicObject {
 
     #[verifier(external_body)]
     pub fn set_metadata_from(&mut self, other: &DynamicObject)
-        ensures self@ == old(self)@.with_metadata(other@.metadata)
+        ensures final(self)@ == old(self)@.with_metadata(other@.metadata)
     {
         self.as_kube_mut_ref().metadata = other.as_kube_ref().metadata.clone()
     }
@@ -282,21 +289,21 @@ impl DynamicObject {
     // the content of the spec and status.
     #[verifier(external_body)]
     pub fn set_spec_from(&mut self, other: &DynamicObject)
-        ensures self@ == old(self)@.with_spec(other@.spec)
+        ensures final(self)@ == old(self)@.with_spec(other@.spec)
     {
         self.as_kube_mut_ref().data = other.as_kube_ref().data.clone()
     }
 
     #[verifier(external_body)]
     pub fn set_status_from(&mut self, other: &DynamicObject)
-        ensures self@ == old(self)@.with_status(other@.status)
+        ensures final(self)@ == old(self)@.with_status(other@.status)
     {}
 
     #[verifier(external_body)]
     pub fn set_default_status<K: CustomResourceView>(&mut self)
         ensures
-            self@ == old(self)@.with_status(model::marshalled_default_status::<K>(self@.kind)),
-            model::unmarshallable_status::<K>(self@),
+            final(self)@ == old(self)@.with_status(model::marshalled_default_status(final(self)@.kind, installed_types::<K>())),
+            model::unmarshallable_status(final(self)@, installed_types::<K>()),
     {}
 }
 
@@ -368,14 +375,12 @@ impl Role {
         if self.rules().is_some() {
             let policy_rules = self.rules().unwrap();
             let mut all_valid = true;
-            let mut i = 0;
             for i in 0..policy_rules.len()
                 invariant
                     all_valid == (forall |j| #![trigger policy_rules[j]] 0 <= j < i ==> policy_rules@.map_values(|policy_rule: PolicyRule| policy_rule@)[j].state_validation()),
                     i <= policy_rules.len(),
             {
                 all_valid = all_valid && policy_rules[i].state_validation();
-                i += 1;
             }
             all_valid
         } else {

@@ -35,16 +35,36 @@ impl <K> ExecutableApiServerModel<K> where K: View + CustomResource, K::V: Custo
 
 #[verifier(external_body)]
 fn unmarshallable_object(obj: &DynamicObject) -> (b: bool)
-    ensures b == model::unmarshallable_object::<K::V>(obj@),
+    ensures b == model::unmarshallable_object(obj@, installed_types::<K::V>()),
 { true }
 
 fn metadata_validity_check(obj: &DynamicObject) -> (ret: Option<APIError>)
     ensures ret == model::metadata_validity_check(obj@)
 {
-    if obj.metadata().owner_references().is_some()
-    && obj.metadata().owner_references().unwrap().len() > 1
-    && filter_controller_references(obj.metadata().owner_references().unwrap()).len() > 1 {
-        Some(APIError::Invalid)
+    let owner_references = obj.metadata().owner_references();
+    if owner_references.is_some() {
+        let owner_references = owner_references.unwrap();
+        let ghost owner_references_view = owner_references@.map_values(|o: OwnerReference| o@);
+        proof {
+            assert(owner_references_view == obj@.metadata.owner_references->0);
+            assert(owner_references_view.len() == owner_references.len() as int);
+        }
+        if owner_references.len() > 1 {
+            let controller_references = filter_controller_references(owner_references);
+            proof {
+                assert(controller_references@.map_values(|o: OwnerReference| o@) == owner_references_view.filter(|o: OwnerReferenceView| o.controller is Some && o.controller->0));
+                assert(controller_references@.map_values(|o: OwnerReference| o@) == obj@.metadata.owner_references->0.filter(|o: OwnerReferenceView| o.controller is Some && o.controller->0));
+                assert(controller_references@.map_values(|o: OwnerReference| o@).len() == controller_references@.len());
+                assert(controller_references@.len() == controller_references.len() as int);
+            }
+            if controller_references.len() > 1 {
+                Some(APIError::Invalid)
+            } else {
+                None
+            }
+        } else {
+            None
+        }
     } else {
         None
     }
@@ -64,9 +84,9 @@ fn metadata_transition_validity_check(obj: &DynamicObject, old_obj: &DynamicObje
 
 fn valid_object(obj: &DynamicObject) -> (ret: bool)
     requires
-        model::unmarshallable_object::<K::V>(obj@),
+        model::unmarshallable_object(obj@, installed_types::<K::V>()),
         obj@.kind is CustomResourceKind ==> obj@.kind == K::V::kind(),
-    ensures ret == model::valid_object::<K::V>(obj@)
+    ensures ret == model::valid_object(obj@, installed_types::<K::V>())
 {
     match obj.kind() {
         KindExec::ConfigMapKind => ConfigMap::unmarshal(obj.clone()).unwrap().state_validation(),
@@ -91,9 +111,9 @@ fn valid_object(obj: &DynamicObject) -> (ret: bool)
 
 fn object_validity_check(obj: &DynamicObject) -> (ret: Option<APIError>)
     requires
-        model::unmarshallable_object::<K::V>(obj@),
+        model::unmarshallable_object(obj@, installed_types::<K::V>()),
         obj@.kind is CustomResourceKind ==> obj@.kind == K::V::kind(),
-    ensures ret == model::object_validity_check::<K::V>(obj@)
+    ensures ret == model::object_validity_check(obj@, installed_types::<K::V>())
 {
     if !Self::valid_object(obj) {
         Some(APIError::Invalid)
@@ -104,13 +124,13 @@ fn object_validity_check(obj: &DynamicObject) -> (ret: Option<APIError>)
 
 fn valid_transition(obj: &DynamicObject, old_obj: &DynamicObject) -> (ret: bool)
     requires
-        model::unmarshallable_object::<K::V>(obj@),
-        model::unmarshallable_object::<K::V>(old_obj@),
+        model::unmarshallable_object(obj@, installed_types::<K::V>()),
+        model::unmarshallable_object(old_obj@, installed_types::<K::V>()),
         old_obj@.kind == obj@.kind,
-        model::valid_object::<K::V>(obj@),
-        model::valid_object::<K::V>(old_obj@),
+        model::valid_object(obj@, installed_types::<K::V>()),
+        model::valid_object(old_obj@, installed_types::<K::V>()),
         obj@.kind is CustomResourceKind ==> obj@.kind == K::V::kind(),
-    ensures ret == model::valid_transition::<K::V>(obj@, old_obj@)
+    ensures ret == model::valid_transition(obj@, old_obj@, installed_types::<K::V>())
 {
     match obj.kind() {
         KindExec::ConfigMapKind => ConfigMap::unmarshal(obj.clone()).unwrap().transition_validation(&ConfigMap::unmarshal(old_obj.clone()).unwrap()),
@@ -135,13 +155,13 @@ fn valid_transition(obj: &DynamicObject, old_obj: &DynamicObject) -> (ret: bool)
 
 fn object_transition_validity_check(obj: &DynamicObject, old_obj: &DynamicObject) -> (ret: Option<APIError>)
     requires
-        model::unmarshallable_object::<K::V>(obj@),
-        model::unmarshallable_object::<K::V>(old_obj@),
+        model::unmarshallable_object(obj@, installed_types::<K::V>()),
+        model::unmarshallable_object(old_obj@, installed_types::<K::V>()),
         old_obj@.kind == obj@.kind,
-        model::valid_object::<K::V>(obj@),
-        model::valid_object::<K::V>(old_obj@),
+        model::valid_object(obj@, installed_types::<K::V>()),
+        model::valid_object(old_obj@, installed_types::<K::V>()),
         obj@.kind is CustomResourceKind ==> obj@.kind == K::V::kind(),
-    ensures ret == model::object_transition_validity_check::<K::V>(obj@, old_obj@)
+    ensures ret == model::object_transition_validity_check(obj@, old_obj@, installed_types::<K::V>())
 {
     if !Self::valid_transition(obj, old_obj) {
         Some(APIError::Invalid)
@@ -166,9 +186,9 @@ pub fn handle_get_request(req: &KubeGetRequest, s: &ApiServerState) -> (ret: Kub
 }
 
 fn create_request_admission_check(req: &KubeCreateRequest, s: &ApiServerState) -> (ret: Option<APIError>)
-    ensures ret == model::create_request_admission_check::<K::V>(req@, s@),
+    ensures ret == model::create_request_admission_check(installed_types::<K::V>(), req@, s@),
 {
-    if req.obj.metadata().name().is_none() && req.obj.metadata().generate_name().is_none() {
+    if req.obj.metadata().name().is_none() && req.obj.metadata().generated_name().is_none() {
         Some(APIError::Invalid)
     } else if req.obj.metadata().namespace().is_some() && !req.namespace.eq(&req.obj.metadata().namespace().unwrap()) {
         Some(APIError::BadRequest)
@@ -187,9 +207,9 @@ fn create_request_admission_check(req: &KubeCreateRequest, s: &ApiServerState) -
 
 fn created_object_validity_check(created_obj: &DynamicObject) -> (ret: Option<APIError>)
     requires
-        model::unmarshallable_object::<K::V>(created_obj@),
+        model::unmarshallable_object(created_obj@, installed_types::<K::V>()),
         created_obj@.kind is CustomResourceKind ==> created_obj@.kind == K::V::kind(),
-    ensures ret == model::created_object_validity_check::<K::V>(created_obj@)
+    ensures ret == model::created_object_validity_check(created_obj@, installed_types::<K::V>())
 {
     if Self::metadata_validity_check(created_obj).is_some() {
         Self::metadata_validity_check(created_obj)
@@ -203,8 +223,8 @@ fn created_object_validity_check(created_obj: &DynamicObject) -> (ret: Option<AP
 // No plan to run conformance test on create requests without names
 // so just panic here
 #[verifier(external_body)]
-fn generated_name(s: &ApiServerState) -> (ret: String)
-    ensures ret@ == model::generated_name(s@)
+fn generated_name(s: &ApiServerState, generate_name: &String) -> (ret: String)
+    ensures ret@ == model::generated_name(s@, generate_name@)
 {
     panic!()
 }
@@ -215,7 +235,7 @@ pub fn handle_create_request(req: &KubeCreateRequest, s: &mut ApiServerState) ->
         old(s).resource_version_counter < i64::MAX,
         old(s).uid_counter < i64::MAX,
         req@.obj.kind is CustomResourceKind ==> req@.obj.kind == K::V::kind(),
-    ensures (s@, ret@) == model::handle_create_request::<K::V>(req@, old(s)@)
+    ensures (final(s)@, ret@) == model::handle_create_request(installed_types::<K::V>(), req@, old(s)@)
 {
     // TODO: use if-let?
     let request_check_error = Self::create_request_admission_check(req, s);
@@ -224,7 +244,8 @@ pub fn handle_create_request(req: &KubeCreateRequest, s: &mut ApiServerState) ->
     } else {
         let mut created_obj = req.obj.clone();
         if req.obj.metadata().name().is_none() {
-            created_obj.set_name(Self::generated_name(s));
+            let generate_name = req.obj.metadata().generated_name().unwrap();
+            created_obj.set_name(Self::generated_name(s, &generate_name));
         }
         created_obj.set_namespace(req.namespace.clone());
         created_obj.set_resource_version(s.resource_version_counter);
@@ -248,7 +269,7 @@ pub fn handle_create_request(req: &KubeCreateRequest, s: &mut ApiServerState) ->
 
 pub fn handle_delete_request(req: &KubeDeleteRequest, s: &mut ApiServerState) -> (ret: KubeDeleteResponse)
     requires old(s).resource_version_counter < i64::MAX // No integer overflow
-    ensures (s@, ret@) == model::handle_delete_request(req@, old(s)@)
+    ensures (final(s)@, ret@) == model::handle_delete_request(req@, old(s)@)
 {
     let req_key = KubeObjectRef {
         kind: req.api_resource.kind(),
@@ -259,7 +280,10 @@ pub fn handle_delete_request(req: &KubeDeleteRequest, s: &mut ApiServerState) ->
         KubeDeleteResponse{res: Err(APIError::ObjectNotFound)}
     } else {
         let mut obj = s.resources.get(&req_key).unwrap();
-        if obj.metadata().finalizers().is_some() && obj.metadata().finalizers().unwrap().len() > 0 {
+        let request_check_error = Self::delete_request_admission_check(req, s);
+        if request_check_error.is_some() {
+            KubeDeleteResponse{res: Err(request_check_error.unwrap())}
+        } else if obj.metadata().finalizers().is_some() && obj.metadata().finalizers().unwrap().len() > 0 {
             if obj.metadata().has_deletion_timestamp() {
                 KubeDeleteResponse{res: Ok(())}
             } else {
@@ -278,6 +302,33 @@ pub fn handle_delete_request(req: &KubeDeleteRequest, s: &mut ApiServerState) ->
     }
 }
 
+#[verifier(external_body)]
+fn delete_request_admission_check(req: &KubeDeleteRequest, s: &ApiServerState) -> (ret: Option<APIError>)
+    ensures ret == model::delete_request_admission_check(req@, s@)
+{
+    let req_key = KubeObjectRef {
+        kind: req.api_resource.kind(),
+        name: req.name.clone(),
+        namespace: req.namespace.clone(),
+    };
+    if !s.resources.contains_key(&req_key) {
+        Some(APIError::ObjectNotFound)
+    } else if req.preconditions.is_some() {
+        let old_obj = s.resources.get(&req_key).unwrap();
+        let old_meta = old_obj.metadata();
+        let preconditions = req.preconditions.as_ref().unwrap();
+        if !preconditions.uid_matches_object_meta(&old_meta) {
+            Some(APIError::Conflict)
+        } else if !preconditions.resource_version_matches_object_meta(&old_meta) {
+            Some(APIError::Conflict)
+        } else {
+            None
+        }
+    } else {
+        None
+    }
+}
+
 fn allow_unconditional_update(kind: &KindExec) -> (ret: bool)
     ensures ret == model::allow_unconditional_update(kind@)
 {
@@ -288,7 +339,7 @@ fn allow_unconditional_update(kind: &KindExec) -> (ret: bool)
 }
 
 fn update_request_admission_check_helper(name: &String, namespace: &String, obj: &DynamicObject, s: &ApiServerState) -> (ret: Option<APIError>)
-    ensures ret == model::update_request_admission_check_helper::<K::V>(name@, namespace@, obj@, s@)
+    ensures ret == model::update_request_admission_check_helper(installed_types::<K::V>(), name@, namespace@, obj@, s@)
 {
     let key = KubeObjectRef {
         kind: obj.kind(),
@@ -321,7 +372,7 @@ fn update_request_admission_check_helper(name: &String, namespace: &String, obj:
 }
 
 fn update_request_admission_check(req: &KubeUpdateRequest, s: &ApiServerState) -> (ret: Option<APIError>)
-    ensures ret == model::update_request_admission_check::<K::V>(req@, s@)
+    ensures ret == model::update_request_admission_check(installed_types::<K::V>(), req@, s@)
 {
     Self::update_request_admission_check_helper(&req.name, &req.namespace, &req.obj, s)
 }
@@ -340,12 +391,12 @@ fn updated_object(req: &KubeUpdateRequest, old_obj: &DynamicObject) -> (ret: Dyn
 
 fn updated_object_validity_check(updated_obj: &DynamicObject, old_obj: &DynamicObject) -> (ret: Option<APIError>)
     requires
-        model::unmarshallable_object::<K::V>(updated_obj@),
-        model::unmarshallable_object::<K::V>(old_obj@),
+        model::unmarshallable_object(updated_obj@, installed_types::<K::V>()),
+        model::unmarshallable_object(old_obj@, installed_types::<K::V>()),
         old_obj@.kind == updated_obj@.kind,
-        model::valid_object::<K::V>(old_obj@),
+        model::valid_object(old_obj@, installed_types::<K::V>()),
         updated_obj@.kind is CustomResourceKind ==> updated_obj@.kind == K::V::kind(),
-    ensures ret == model::updated_object_validity_check::<K::V>(updated_obj@, old_obj@)
+    ensures ret == model::updated_object_validity_check(updated_obj@, old_obj@, installed_types::<K::V>())
 {
     if Self::metadata_validity_check(updated_obj).is_some() {
         Self::metadata_validity_check(updated_obj)
@@ -365,14 +416,14 @@ pub fn handle_update_request(req: &KubeUpdateRequest, s: &mut ApiServerState) ->
         // No integer overflow
         old(s).resource_version_counter < i64::MAX,
         // The old version is marshallable
-        old(s)@.resources.contains_key(req@.key()) ==> model::unmarshallable_object::<K::V>(old(s)@.resources[req@.key()]),
+        old(s)@.resources.contains_key(req@.key()) ==> model::unmarshallable_object(old(s)@.resources[req@.key()], installed_types::<K::V>()),
         // The old version passes state validation
-        old(s)@.resources.contains_key(req@.key()) ==> model::valid_object::<K::V>(old(s)@.resources[req@.key()]),
+        old(s)@.resources.contains_key(req@.key()) ==> model::valid_object(old(s)@.resources[req@.key()], installed_types::<K::V>()),
         // The old version has the right key (name, namespace, kind)
         old(s)@.resources.contains_key(req@.key()) ==> old(s)@.resources[req@.key()].object_ref() == req@.key(),
         // All the three preconditions above are proved by the invariant lemma_always_each_object_in_etcd_is_well_formed
         req@.obj.kind is CustomResourceKind ==> req@.obj.kind == K::V::kind(),
-    ensures (s@, ret@) == model::handle_update_request::<K::V>(req@, old(s)@)
+    ensures (final(s)@, ret@) == model::handle_update_request(installed_types::<K::V>(), req@, old(s)@)
 {
     let request_check_error = Self::update_request_admission_check(req, s);
     if request_check_error.is_some() {
@@ -413,7 +464,7 @@ pub fn handle_update_request(req: &KubeUpdateRequest, s: &mut ApiServerState) ->
 }
 
 fn update_status_request_admission_check(req: &KubeUpdateStatusRequest, s: &ApiServerState) -> (ret: Option<APIError>)
-    ensures ret == model::update_status_request_admission_check::<K::V>(req@, s@)
+    ensures ret == model::update_status_request_admission_check(installed_types::<K::V>(), req@, s@)
 {
     Self::update_request_admission_check_helper(&req.name, &req.namespace, &req.obj, s)
 }
@@ -432,14 +483,14 @@ pub fn handle_update_status_request(req: &KubeUpdateStatusRequest, s: &mut ApiSe
         // No integer overflow
         old(s).resource_version_counter < i64::MAX,
         // The old version is marshallable
-        old(s)@.resources.contains_key(req@.key()) ==> model::unmarshallable_object::<K::V>(old(s)@.resources[req@.key()]),
+        old(s)@.resources.contains_key(req@.key()) ==> model::unmarshallable_object(old(s)@.resources[req@.key()], installed_types::<K::V>()),
         // The old version passes state validation
-        old(s)@.resources.contains_key(req@.key()) ==> model::valid_object::<K::V>(old(s)@.resources[req@.key()]),
+        old(s)@.resources.contains_key(req@.key()) ==> model::valid_object(old(s)@.resources[req@.key()], installed_types::<K::V>()),
         // The old version has the right key (name, namespace, kind)
         old(s)@.resources.contains_key(req@.key()) ==> old(s)@.resources[req@.key()].object_ref() == req@.key(),
         // All the three preconditions above are proved by the invariant lemma_always_each_object_in_etcd_is_well_formed
         req@.obj.kind is CustomResourceKind ==> req@.obj.kind == K::V::kind(),
-    ensures (s@, ret@) == model::handle_update_status_request::<K::V>(req@, old(s)@)
+    ensures (final(s)@, ret@) == model::handle_update_status_request(installed_types::<K::V>(), req@, old(s)@)
 {
     let request_check_error = Self::update_status_request_admission_check(req, s);
     if request_check_error.is_some() {

@@ -21,6 +21,11 @@ implement_clone_trait!(DynamicObject);
 implement_resource_wrapper_trait!(DynamicObject, deps_hack::kube::api::DynamicObject);
 
 impl DynamicObject {
+    #[verifier(external)]
+    pub(crate) fn as_kube_mut_ref(&mut self) -> &mut deps_hack::kube::api::DynamicObject {
+        &mut self.inner
+    }
+
     #[verifier(external_body)]
     pub fn metadata(&self) -> (metadata: ObjectMeta)
         ensures metadata@ == self@.metadata,

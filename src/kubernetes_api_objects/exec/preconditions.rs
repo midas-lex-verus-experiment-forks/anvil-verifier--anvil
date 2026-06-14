@@ -14,6 +14,20 @@ implement_field_wrapper_type!(
 
 impl Preconditions {
     #[verifier(external_body)]
+    pub fn resource_version_matches_object_meta(&self, object_meta: &ObjectMeta) -> (b: bool)
+        ensures b == (self@.resource_version is None || self@.resource_version == object_meta@.resource_version),
+    {
+        self.inner.resource_version.is_none() || self.inner.resource_version == object_meta.as_kube_ref().resource_version
+    }
+
+    #[verifier(external_body)]
+    pub fn uid_matches_object_meta(&self, object_meta: &ObjectMeta) -> (b: bool)
+        ensures b == (self@.uid is None || self@.uid == object_meta@.uid),
+    {
+        self.inner.uid.is_none() || self.inner.uid == object_meta.as_kube_ref().uid
+    }
+
+    #[verifier(external_body)]
     pub fn set_uid_from_object_meta(&mut self, object_meta: ObjectMeta)
         ensures final(self)@ == old(self)@.with_uid_from_object_meta(object_meta@),
     {

@@ -37,6 +37,11 @@ run_verify vdeployment_controller  --compile --verify-module vdeployment_control
 run_verify vstatefulset_controller --compile --verify-module vstatefulset_controller vstatefulset_controller.rs
 run_verify rabbitmq_controller     --compile --verify-module rabbitmq_controller     rabbitmq_controller.rs
 
+# Executable model conformance bridge.
+run_verify api_server_exec --crate-type=lib \
+  --verify-module executable_model::api_server \
+  specgen_api_server_exec.rs
+
 # Composition (lib crate, multiple modules)
 run_verify composition --crate-type=lib \
   --verify-module composition::vreplicaset_reconciler \

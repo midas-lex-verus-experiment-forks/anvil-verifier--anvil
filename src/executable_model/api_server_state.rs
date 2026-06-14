@@ -2,7 +2,8 @@ use crate::executable_model::{object_map::ObjectMap, object_ref_set::ObjectRefSe
 use crate::kubernetes_api_objects::exec::dynamic::DynamicObject;
 use crate::kubernetes_api_objects::spec::{
     common::{Kind, ObjectRef},
-    dynamic::{DynamicObjectView, StoredState},
+    dynamic::DynamicObjectView,
+    resource::StoredState,
 };
 use crate::kubernetes_cluster::spec::api_server::types as model_types;
 use vstd::prelude::*;
@@ -10,7 +11,7 @@ use vstd::string::*;
 
 verus! {
 
-// This is the exec version of crate::kubernetes_cluster::spec::api_server::types::ApiServerState
+// This is the exec version of crate::kubernetes_cluster::spec::api_server::types::APIServerState
 // and is used as the "state" of the exec API server model.
 pub struct ApiServerState {
     pub resources: ObjectMap,
@@ -31,13 +32,12 @@ impl ApiServerState {
 }
 
 impl View for ApiServerState {
-    type V = model_types::ApiServerState;
-    open spec fn view(&self) -> model_types::ApiServerState {
-        model_types::ApiServerState {
+    type V = model_types::APIServerState;
+    open spec fn view(&self) -> model_types::APIServerState {
+        model_types::APIServerState {
             resources: self.resources@,
             uid_counter: self.uid_counter as int,
             resource_version_counter: self.resource_version_counter as int,
-            stable_resources: self.stable_resources@,
         }
     }
 }
